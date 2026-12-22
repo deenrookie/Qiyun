@@ -104,13 +104,24 @@ jobs:
           if [ -d build/Tests.xcresult ]; then
             xcrun xcresulttool export attachments --path build/Tests.xcresult --output-path build/previews
           fi
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
+      - name: Upload packages and previews
+        id: publish
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        with: &artifact
           name: Qiyun-iOS-${{ github.run_number }}
+          if-no-files-found: error
+          overwrite: true
           path: |
             ios/build/*.zip
             ios/build/previews/*.png
             ios/build/previews/*.jpeg
             ios/build/previews/*.jpg
           retention-days: 14
+      - name: Wait for transient network errors
+        if: steps.publish.outcome == 'failure'
+        run: sleep 30
+      - name: Retry package upload
+        if: steps.publish.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: *artifact
