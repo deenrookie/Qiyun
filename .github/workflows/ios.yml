@@ -19,28 +19,36 @@ on:
       runner:
         description: macOS runner
         type: choice
-        options: [macos-26, macos-26-intel]
-        default: macos-26
+        options: [macos-26-intel, macos-26]
+        default: macos-26-intel
 
 permissions:
   contents: read
 concurrency:
-  group: ios-${{ github.ref }}-${{ inputs.runner || github.ref_name }}
+  group: ios-${{ github.ref }}-${{ inputs.runner || 'macos-26-intel' }}
   cancel-in-progress: true
 
 jobs:
   build:
-    runs-on: ${{ inputs.runner || (github.ref_name == 'ios-native' && 'macos-26-intel') || 'macos-26' }}
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Generate Xcode project and boot iPhone
+      - name: Generate Xcode project
         working-directory: ios
         run: |
           xcodebuild -version
-          command -v xcodegen || brew install xcodegen
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip" | shasum -a 256 -c -
+          unzip -q xcodegen.zip
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+          cd "$GITHUB_WORKSPACE/ios"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
+      - name: Boot iPhone simulator
+        run: |
           python3 - <<'PY'
           import json, os, subprocess
           devices = json.loads(subprocess.check_output(['xcrun','simctl','list','devices','available','--json']))['devices']
@@ -49,16 +57,17 @@ jobs:
               print('PHONE=' + phone['udid'], file=f)
           subprocess.run(['xcrun','simctl','boot',phone['udid']],check=True)
           PY
-          xcodegen generate
       - name: Build unsigned Release for iPhone and iPad
         working-directory: ios
         run: |
           xcodebuild -quiet -project Qiyun.xcodeproj -scheme Qiyun -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
           ditto -c -k --keepParent build/Build/Products/Release-iphoneos/Qiyun.app build/Qiyun-unsigned.zip
-      - name: Test against an isolated Rust server
+      - name: Build Rust and test exclusive moves
         run: |
           cargo build --locked --quiet
           cargo test --locked --quiet move_preserves_existing_destination
+      - name: Test against an isolated Rust server
+        run: |
           export QIYUN_DATA="$RUNNER_TEMP/qiyun-test" QIYUN_BIND=127.0.0.1:19482 QIYUN_ADMIN=ios_test QIYUN_PROFILE=router
           export QIYUN_PASSWORD="$(uuidgen)"
           target/debug/qiyun > "$RUNNER_TEMP/server.log" 2>&1 &

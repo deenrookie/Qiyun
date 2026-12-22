@@ -24,7 +24,10 @@ targets:
   QiyunTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [Tests]
+    sources:
+      - path: Tests
+      - path: ../web/cover.jpg
+        buildPhase: resources
     dependencies:
       - target: Qiyun
     settings:

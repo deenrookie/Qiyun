@@ -43,9 +43,10 @@ class CloudTests: XCTestCase {
         let cloud = Cloud(account: account)
         let capacity: Capacity = try await cloud.call("me")
         XCTAssertEqual(capacity.profile, "router")
-        let job = Pending(asset: nil, name: "栖云.png", modified: 1710806400)
+        let job = Pending(asset: nil, name: "栖云.jpg", modified: 1710806400)
         let file = job.file(in: URL.temporaryDirectory)
-        let data = try XCTUnwrap(UIImage(named: "Mark")?.pngData())
+        let fixture = try XCTUnwrap(Bundle(for: CloudTests.self).url(forResource: "cover", withExtension: "jpg"))
+        let data = try Data(contentsOf: fixture)
         try data.write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
         let info = try fingerprint(file)
@@ -92,7 +93,10 @@ class CloudTests: XCTestCase {
         let window = UIWindow(windowScene: scene)
         let session = Session()
         session.account = nil
-        let host = UIHostingController(rootView: Root().environmentObject(session))
+        let original = UserDefaults.standard.string(forKey: "language")
+        UserDefaults.standard.set("zh", forKey: "language")
+        defer { UserDefaults.standard.set(original, forKey: "language") }
+        let host = UIHostingController(rootView: AnyView(Root().environmentObject(session)))
         window.rootViewController = host
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
@@ -110,5 +114,12 @@ class CloudTests: XCTestCase {
         session.account = account
         try await Task.sleep(for: .seconds(2))
         capture("Timeline")
+        for (tab, page) in [(1, "Explore"), (2, "Vault")] {
+            let view = Shell(account: account, startTab: tab).environmentObject(session)
+                .foregroundStyle(Color.ink).tint(.pine).preferredColorScheme(.light)
+            host.rootView = AnyView(view.id(tab))
+            try await Task.sleep(for: .seconds(1))
+            capture(page)
+        }
     }
 }

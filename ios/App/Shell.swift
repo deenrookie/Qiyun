@@ -25,7 +25,6 @@ enum Panel: String, Identifiable {
     @Published var capacity: Capacity?
     @Published var albums: [Album] = []
     @Published var map = false
-    @Published var query = ""
     @Published var items: [Item] = []
     @Published var total = 0
     @Published var fetching = false
@@ -34,8 +33,9 @@ enum Panel: String, Identifiable {
     private var generation = UUID()
     let cache = NSCache<NSString, UIImage>()
 
-    init(_ cloud: Cloud) {
+    init(_ cloud: Cloud, startTab: Int = 0) {
         self.cloud = cloud
+        tab = startTab
         cache.totalCostLimit = 56 * 1024 * 1024
     }
 
@@ -91,9 +91,9 @@ struct Shell: View {
     @StateObject var hub: Hub
     @StateObject var backup: Backup
     @Namespace private var indicator
-    init(account: Account) {
+    init(account: Account, startTab: Int = 0) {
         let client = Cloud(account: account)
-        _hub = StateObject(wrappedValue: Hub(client))
+        _hub = StateObject(wrappedValue: Hub(client, startTab: startTab))
         _backup = StateObject(wrappedValue: Backup(client))
     }
 
