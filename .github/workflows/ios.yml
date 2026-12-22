@@ -19,18 +19,18 @@ on:
       runner:
         description: macOS runner
         type: choice
-        options: [macos-15-intel, macos-26-intel, macos-26]
-        default: macos-15-intel
+        options: [macos-26-intel, macos-26, macos-15-intel]
+        default: macos-26-intel
 
 permissions:
   contents: read
 concurrency:
-  group: ios-${{ github.ref }}-${{ inputs.runner || 'macos-15-intel' }}
+  group: ios-${{ github.ref }}-${{ inputs.runner || 'macos-26-intel' }}
   cancel-in-progress: true
 
 jobs:
   build:
-    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -87,8 +87,16 @@ jobs:
           xcodegen generate
           xcrun simctl bootstatus "$PHONE" -b
           xcodebuild -quiet -project Qiyun.xcodeproj -scheme Qiyun -destination "id=$PHONE" -derivedDataPath build -parallel-testing-enabled NO -resultBundlePath build/Tests.xcresult test
-          xcodebuild -quiet -project Qiyun.xcodeproj -scheme Qiyun -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath build ONLY_ACTIVE_ARCH=NO build
-          ditto -c -k --keepParent build/Build/Products/Debug-iphonesimulator/Qiyun.app build/Qiyun-simulator.zip
+          xcrun xcresulttool get test-results summary --path build/Tests.xcresult
+      - name: Package simulator app without hosted test bundles
+        working-directory: ios
+        run: |
+          xcodebuild -quiet -project Qiyun.xcodeproj -scheme Qiyun -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath build/package ONLY_ACTIVE_ARCH=NO build
+          app=build/package/Build/Products/Debug-iphonesimulator/Qiyun.app
+          test -z "$(find "$app" -name '*.xctest' -o -name 'XCTest*.framework' -o -name 'cover.jpg')"
+          xcrun simctl install "$PHONE" "$app"
+          xcrun simctl launch "$PHONE" cn.qiyun.home.ios
+          ditto -c -k --keepParent "$app" build/Qiyun-simulator.zip
       - name: Export UI previews
         if: always()
         working-directory: ios

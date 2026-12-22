@@ -4,6 +4,12 @@
 
 SwiftUI preview for iOS and iPadOS 17+. It connects to the same server as Android. No Apple account or signing assets are stored in this repository.
 
+| Login | Timeline | Explore | Vault |
+| --- | --- | --- | --- |
+| ![Login](../docs/showcase/ios-login.png) | ![Timeline](../docs/showcase/ios-timeline.png) | ![Explore](../docs/showcase/ios-explore.png) | ![Vault](../docs/showcase/ios-vault.png) |
+
+These simulator captures use the repository's sample image in an isolated test library.
+
 ## Run on a Mac
 
 Install Xcode with an iOS simulator runtime and [XcodeGen](https://github.com/yonaskolb/XcodeGen). From the repository root run the following commands.
