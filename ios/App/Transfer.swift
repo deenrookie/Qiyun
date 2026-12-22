@@ -153,6 +153,22 @@ struct ReceiptBook: Codable {
     static func key(_ item: Pending) -> String { "\(item.asset ?? "")|\(item.version)|\(item.paired)" }
 }
 
+@MainActor private final class ExecutionWindow {
+    private var identifier = UIBackgroundTaskIdentifier.invalid
+    init() {
+        identifier = UIApplication.shared.beginBackgroundTask(withName: "Qiyun Backup") { [weak self] in
+            // Release the extension promptly. The system-owned upload can still
+            // finish while the app is suspended.
+            self?.end()
+        }
+    }
+    func end() {
+        guard identifier != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(identifier)
+        identifier = .invalid
+    }
+}
+
 @MainActor final class Backup: ObservableObject {
     let cloud: Cloud
     let root: URL
@@ -195,6 +211,7 @@ struct ReceiptBook: Codable {
 
     func enqueue(_ items: [Pending]) {
         guard active else { return }
+        scan?.cancel()
         var keys = Set(pending.map(ReceiptBook.key))
         for item in items {
             if item.asset == nil || keys.insert(ReceiptBook.key(item)).inserted { book.pending.append(item) }
@@ -214,7 +231,8 @@ struct ReceiptBook: Codable {
     }
 
     func verify(_ items: [Pending]) {
-        guard !checking, active else { return }
+        guard !checking, active, !running else { return }
+        failure = nil
         checking = true
         scan = Task {
             defer { checking = false }
@@ -253,11 +271,9 @@ struct ReceiptBook: Codable {
         running = true
         failure = nil
         runner = Task {
-            let allowance = UIApplication.shared.beginBackgroundTask(withName: "Qiyun Backup") { [weak self] in
-                self?.runner?.cancel()
-            }
+            let allowance = ExecutionWindow()
             defer {
-                if allowance != .invalid { UIApplication.shared.endBackgroundTask(allowance) }
+                allowance.end()
                 running = false
                 runner = nil
             }
@@ -266,6 +282,7 @@ struct ReceiptBook: Codable {
                     try await Task.sleep(for: .milliseconds(500))
                 }
                 var hashes = (try? await cloud.hashes()) ?? []
+                hashes = hashes.filter { $0.isKey }
                 while let item = pending.first {
                     try Task.checkCancellation()
                     progress = 0
@@ -273,7 +290,7 @@ struct ReceiptBook: Codable {
                     if item.asset != nil { try await Library.export(item, to: url) }
                     let info = try await Library.digest(url)
                     try Task.checkCancellation()
-                    if !hashes.contains(info.hash) {
+                    if item.asset == nil || !hashes.contains(info.hash) {
                         try await cloud.upload(item, file: url, info: info) { self.progress = $0 }
                         hashes.insert(info.hash)
                     }

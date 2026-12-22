@@ -42,6 +42,7 @@ Choose one server package. Add the Android app for scheduled phone backups.
 | Linux / NAS | [x86_64 + ARM64 · tar.gz](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-4.2.2-linux.tar.gz) | `qiyun-amd64` / `qiyun-arm64` |
 | Linux / OpenWrt | [ARM64](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-4.2.2-router-arm64.tar.gz) · [x86_64](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-4.2.2-router-amd64.tar.gz) | `run-router` |
 | Android 8.0+ | [APK](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-android.apk) | Scan the QR code or enter the full server URL |
+| iPhone / iPad · iOS 17+ | [Native client preview](ios/README.md) · [Builds](https://github.com/deenrookie/Qiyun/actions/workflows/ios.yml) | Use Xcode to sign for your device, or install the simulator build |
 | iOS / macOS / other devices | Browser | Open the URL printed by the server |
 
 [SHA-256](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/SHA256SUMS.txt) · [Release notes](https://github.com/deenrookie/Qiyun/releases/tag/v4.2.2)
@@ -116,13 +117,13 @@ Recorded in Chrome and the Android 14 emulator using isolated demo libraries.
 
 ## Qiyun, Immich and Google Photos
 
-Try Qiyun for a shared home disk that holds photos and ordinary files, including on a supported router. For self-hosted backup with a native iOS app, consider Immich. For a managed library without a home server, consider Google Photos.
+Try Qiyun for a shared home disk that holds photos and ordinary files, including on a supported router. For an established iOS app distributed through the App Store, consider Immich. For a managed library without a home server, consider Google Photos.
 
 | Decision | Qiyun 4.2.2 | Immich | Google Photos |
 | --- | --- | --- | --- |
 | Deployment | Rust executable with SQLite | Self-hosted, Docker Compose recommended, PostgreSQL | Managed by Google |
 | Storage | Readable folders with rescans | Managed library and external folder indexing | Backups use Google Account storage |
-| Native mobile apps | Android, browser access on iOS | Android / iOS | Android / iOS |
+| Native mobile apps | Android, iOS preview (build from source) | Android / iOS | Android / iOS |
 | Backup focus | Photos, videos, documents and selected folders | Photos and videos | Photos and videos |
 | Sharing | Separate accounts, contributions, expiring guest links | Shared albums, partner sharing and links | Shared albums, comments and links |
 

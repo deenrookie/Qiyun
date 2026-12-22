@@ -171,8 +171,8 @@ struct Viewer: View {
                     .contentShape(Rectangle())
                     .gesture(swipe)
                     .simultaneousGesture(MagnificationGesture().updating($pinch) { value, scale, _ in scale = value }
-                        .onEnded { value in zoom = min(5, max(1, zoom * value)); if zoom == 1 { pan = .zero } })
-                    .onTapGesture(count: 2) { zoom = zoom > 1 ? 1 : 2.4; pan = .zero }
+                        .onEnded { value in zoom = min(5, max(1, zoom * value)); if zoom == 1 { pan = .zero; translation = .zero } })
+                    .onTapGesture(count: 2) { zoom = zoom > 1 ? 1 : 2.4; pan = .zero; translation = .zero }
                     .onTapGesture { withAnimation(reduce ? nil : .easeOut(duration: 0.16)) { chrome.toggle() } }
             } else if let player { MovieView(player: player).padding(.vertical, 74) }
             else { ProgressView().tint(.white) }

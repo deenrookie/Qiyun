@@ -88,6 +88,7 @@ struct Login: View {
     @State private var error: String?
     @State private var scanner = false
     @State private var picked: PhotosPickerItem?
+    @State private var showPicker = false
     @State private var online = false
     @State private var pendingCode: String?
 
@@ -137,6 +138,7 @@ struct Login: View {
         }) {
             Scanner { pendingCode = $0; scanner = false }
         }
+        .photosPicker(isPresented: $showPicker, selection: $picked, matching: .images)
         .onChange(of: picked) { _, item in
             guard let item else { return }
             Task {
@@ -165,9 +167,7 @@ struct Login: View {
                         scanner = true
                     }
                 }
-                PhotosPicker(selection: $picked, matching: .images) {
-                    Label(L("从相册选择二维码", "Choose QR image"), systemImage: "photo")
-                }
+                Button(L("从相册选择二维码", "Choose QR image"), systemImage: "photo") { showPicker = true }
             } label: { Image(systemName: "qrcode.viewfinder").font(.title2).frame(width: 44, height: 44) }
             .accessibilityLabel(L("扫码登录", "Scan to sign in"))
         }.frame(maxWidth: 295).padding(.horizontal, 6).background(.brown.opacity(0.08), in: Capsule())

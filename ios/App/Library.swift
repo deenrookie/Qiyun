@@ -37,7 +37,7 @@ enum Library {
     }
 
     static func list(_ album: String) async -> [Item] {
-        let collection = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [album], options: nil).firstObject
+        let collection = album.isEmpty ? nil : PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [album], options: nil).firstObject
         if !album.isEmpty && collection == nil { return [] }
         let rows = fetch(collection)
         var items: [Item] = []

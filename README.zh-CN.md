@@ -42,6 +42,7 @@
 | Linux / NAS | [x86_64 + ARM64 · tar.gz](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-4.2.2-linux.tar.gz) | `qiyun-amd64` / `qiyun-arm64` |
 | Linux / OpenWrt | [ARM64](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-4.2.2-router-arm64.tar.gz) · [x86_64](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-4.2.2-router-amd64.tar.gz) | `run-router` |
 | Android 8.0+ | [APK](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-android.apk) | 扫码或输入完整服务地址 |
+| iPhone / iPad · iOS 17+ | [原生客户端预览版](ios/README.md#中文) · [自动构建](https://github.com/deenrookie/Qiyun/actions/workflows/ios.yml) | 真机需用 Xcode 签名，模拟器可用构建产物 |
 | iOS / macOS / 其他设备 | 浏览器 | 打开服务端显示的网址 |
 
 [SHA-256](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/SHA256SUMS.txt) · [版本说明](https://github.com/deenrookie/Qiyun/releases/tag/v4.2.2)
@@ -116,13 +117,13 @@ mkdir -p "$QIYUN_DATA"
 
 ## 栖云、Immich 与 Google 相册
 
-想把照片和普通文件放在同一块家庭硬盘上，或在路由器上运行，可以先试栖云。需要原生 iOS 备份且愿意自托管，可优先看 Immich。希望免维护服务器，可以选择 Google 相册。
+想把照片和普通文件放在同一块家庭硬盘上，或在路由器上运行，可以先试栖云。需要从 App Store 安装成熟的自托管相册客户端，可优先看 Immich。希望免维护服务器，可以选择 Google 相册。
 
 | 使用场景 | 栖云 4.2.2 | Immich | Google Photos |
 | --- | --- | --- | --- |
 | 部署 | Rust 单程序，内嵌 SQLite | 自托管，推荐 Docker Compose，使用 PostgreSQL | Google 托管 |
 | 原件与图库 | 普通文件保留目录，支持重新扫描 | 托管图库，也能索引外部目录 | 备份至 Google 账号，使用账号存储配额 |
-| 原生手机端 | Android，iOS 通过网页使用 | Android / iOS | Android / iOS |
+| 原生手机端 | Android、iOS 原生预览版（需自行签名） | Android / iOS | Android / iOS |
 | 常规备份内容 | 照片、视频、文档和所选目录 | 照片和视频 | 照片和视频 |
 | 家庭协作 | 独立账号、共同投稿、限时访客链接 | 共享相册、伙伴共享、链接 | 共享相册、评论和链接 |
 
