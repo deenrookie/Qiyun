@@ -1,0 +1,13 @@
+<resources>
+    <color name="paper">#f9f5ed</color>
+    <style name="Qiyun" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/paper</item>
+        <item name="android:statusBarColor">@color/paper</item>
+        <item name="android:navigationBarColor">@color/paper</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:colorAccent">#286c73</item>
+        <item name="android:colorPrimary">#286c73</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+</resources>

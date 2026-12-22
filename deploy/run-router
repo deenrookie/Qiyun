@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+umask 077
+: "${QIYUN_DATA:?Set QIYUN_DATA to an existing directory on the mounted data disk}"
+case "$QIYUN_DATA" in
+    /*) ;;
+    *) echo 'QIYUN_DATA must be absolute' >&2; exit 1 ;;
+esac
+if [ ! -d "$QIYUN_DATA" ] || [ ! -w "$QIYUN_DATA" ]; then
+    echo 'Data directory missing or read-only. Check disk mount and permissions.' >&2
+    exit 1
+fi
+export QIYUN_PROFILE=router
+export QIYUN_BIND="${QIYUN_BIND:-127.0.0.1:8787}"
+exec "$(dirname "$0")/qiyun" "$@"
+

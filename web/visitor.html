@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <title>栖云 · 分享相册</title>
+    <link rel="icon" href="/favicon.ico" />
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        color: #173d42;
+        background: #f9f5ed;
+        font:
+          15px/1.55 system-ui,
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      main {
+        max-width: 1260px;
+        margin: auto;
+        padding: 36px clamp(16px, 4vw, 52px);
+      }
+      header,
+      footer {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      header {
+        font-size: 17px;
+        font-weight: 600;
+      }
+      header img {
+        height: 42px;
+        width: 42px;
+        object-fit: contain;
+      }
+      h1 {
+        font-size: clamp(26px, 4vw, 42px);
+        margin: 34px 0 4px;
+        overflow-wrap: anywhere;
+      }
+      p {
+        color: #627579;
+        margin: 0 0 26px;
+      }
+      section {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(min(28vw, 215px), 1fr));
+        gap: 6px;
+      }
+      button,
+      a {
+        cursor: pointer;
+        border: 0;
+        border-radius: 13px;
+        background: #ecf0ea;
+        color: inherit;
+        display: grid;
+        place-items: center;
+        padding: 0;
+        font: inherit;
+        text-decoration: none;
+      }
+      button:focus-visible,
+      a:focus-visible {
+        outline: 3px solid #efa672;
+      }
+      section button {
+        position: relative;
+        aspect-ratio: 1;
+        overflow: hidden;
+      }
+      section img,
+      section video {
+        width: 100%;
+        height: 100%;
+        position: absolute;
+        object-fit: cover;
+      }
+      section span {
+        z-index: 1;
+        background: #16252699;
+        color: white;
+        padding: 4px 12px;
+        border-radius: 16px;
+      }
+      dialog {
+        background: #080b0d;
+        color: #fff;
+        padding: 0;
+        width: 100%;
+        height: 100dvh;
+        max-width: 100%;
+        max-height: 100%;
+        border: 0;
+      }
+      dialog[open] {
+        display: grid;
+        grid-template-rows: auto 1fr auto;
+      }
+      dialog header,
+      footer {
+        padding: 12px 18px;
+        justify-content: center;
+      }
+      dialog header b {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        flex: 1;
+        font-weight: 500;
+      }
+      dialog button,
+      dialog a {
+        background: #ffffff1a;
+        padding: 9px 15px;
+        min-width: 42px;
+      }
+      article {
+        min-height: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      article > * {
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+      }
+      footer {
+        padding-bottom: max(18px, env(safe-area-inset-bottom));
+      }
+      [data-language] {
+        margin-left: auto;
+        color: #246971;
+        font-size: 14px;
+        padding: 9px 14px;
+        border-radius: 22px;
+      }
+    </style>
+    <script src="/i18n.js" defer></script>
+    <script src="/visitor.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <img src="/symbol.png" alt="" />栖云　·　分享相册<button data-language>
+          English
+        </button>
+      </header>
+      <h1>正在打开相册…</h1>
+      <p></p>
+      <section></section>
+    </main>
+    <dialog>
+      <header><b></b><button aria-label="关闭">✕</button></header>
+      <article></article>
+      <footer>
+        <button aria-label="上一张">‹</button><small></small
+        ><button aria-label="下一张">›</button><a download>下载原件</a>
+      </footer>
+    </dialog>
+  </body>
+</html>

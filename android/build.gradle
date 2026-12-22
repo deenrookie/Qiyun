@@ -1,0 +1,37 @@
+plugins { id 'com.android.application' version '8.3.2' }
+
+if (project.hasProperty('qiyunBuildDir')) {
+    layout.buildDirectory.set(file(project.property('qiyunBuildDir')))
+}
+
+android {
+    namespace 'cn.qiyun.home'
+    compileSdk 34
+    buildToolsVersion '34.0.0'
+    defaultConfig {
+        applicationId 'cn.qiyun.home'
+        minSdk 26
+        targetSdk 34
+    }
+    sourceSets.main {
+        manifest.srcFile 'AndroidManifest.xml'
+        res.srcDirs = ['res']
+        assets.srcDirs = ["$buildDir/bundled-assets"]
+    }
+    lint { checkReleaseBuilds false }
+}
+tasks.register("bundleQiyunAssets", Sync) {
+    from '../web'
+    include 'en.json', 'land.js', 'lucide.LICENSE', 'map.LICENSE'
+    into "$buildDir/bundled-assets"
+}
+preBuild.dependsOn bundleQiyunAssets
+
+dependencies {
+    implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
+    implementation 'com.google.zxing:core:3.5.3'
+    implementation 'androidx.media3:media3-exoplayer:1.4.1'
+    implementation 'androidx.media3:media3-datasource-okhttp:1.4.1'
+    implementation 'androidx.media3:media3-ui:1.4.1'
+    implementation 'androidx.viewpager:viewpager:1.0.0'
+}

@@ -1,0 +1,23 @@
+[Unit]
+Description=Qiyun home storage
+After=network-online.target
+Wants=network-online.target
+RequiresMountsFor=/mnt/storage/qiyun
+
+[Service]
+Type=simple
+User=qiyun
+Group=qiyun
+Environment=QIYUN_DATA=/mnt/storage/qiyun
+Environment=QIYUN_BIND=127.0.0.1:8787
+ExecStart=/usr/local/bin/qiyun
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/mnt/storage/qiyun
+PrivateTmp=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
+

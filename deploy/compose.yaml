@@ -1,0 +1,15 @@
+services:
+  qiyun:
+    build: .
+    restart: unless-stopped
+    environment:
+      QIYUN_PROFILE: ${QIYUN_PROFILE:-full}
+      QIYUN_LANG: ${QIYUN_LANG:-zh}
+    ports:
+      - "${HOME_IP:-127.0.0.1}:8787:8787"
+    volumes:
+      - ./data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+

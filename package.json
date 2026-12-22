@@ -1,0 +1,22 @@
+{
+  "name": "qiyun",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "fflate": "^0.8.2",
+    "ffmpeg-static": "5.2.0",
+    "jsqr": "^1.4.0",
+    "lucide": "0.468.0",
+    "piexifjs": "^1.0.6",
+    "playwright-core": "1.57.0",
+    "prettier": "^3.5.3",
+    "sharp": "0.34.5",
+    "topojson-client": "^3.1.0",
+    "vidstack": "1.15.7",
+    "world-atlas": "^2.0.2"
+  }
+}
