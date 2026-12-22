@@ -19,21 +19,21 @@ on:
       runner:
         description: macOS runner
         type: choice
-        options: [macos-26-intel, macos-26]
-        default: macos-26-intel
+        options: [macos-15-intel, macos-26-intel, macos-26]
+        default: macos-15-intel
 
 permissions:
   contents: read
 concurrency:
-  group: ios-${{ github.ref }}-${{ inputs.runner || 'macos-26-intel' }}
+  group: ios-${{ github.ref }}-${{ inputs.runner || 'macos-15-intel' }}
   cancel-in-progress: true
 
 jobs:
   build:
-    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Generate Xcode project
@@ -47,6 +47,10 @@ jobs:
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
           cd "$GITHUB_WORKSPACE/ios"
           "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
+      - name: Type-check Swift sources for iPhone
+        working-directory: ios
+        run: |
+          xcrun --sdk iphoneos swiftc -typecheck -parse-as-library -swift-version 5 -target arm64-apple-ios17.0 -module-name Qiyun App/*.swift
       - name: Boot iPhone simulator
         run: |
           python3 - <<'PY'
@@ -92,7 +96,7 @@ jobs:
           if [ -d build/Tests.xcresult ]; then
             xcrun xcresulttool export attachments --path build/Tests.xcresult --output-path build/previews
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: Qiyun-iOS-${{ github.run_number }}
