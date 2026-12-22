@@ -75,12 +75,16 @@ test("浏览器创建相册、加密与解密、后台与手机相册", async (t
   const { url, password, client } = await server(t);
   const a = client();
   await a.login();
-  const imgs = await readdir("target/photos").catch(() => []);
+  // Keep the multi-select and GPS cases reproducible on a fresh clone.
+  const samples = [
+    "web/cover.jpg",
+    "docs/showcase/timeline-zh.jpg",
+    "docs/showcase/edit-zh.jpg",
+    "docs/showcase/explore-zh.jpg",
+  ];
   const ids = [];
-  for (const [i, name] of (imgs.length ? imgs : ["cover.jpg"]).entries()) {
-    let buf = await readFile(
-      imgs.length ? "target/photos/" + name : "web/cover.jpg",
-    );
+  for (const [i, file] of samples.entries()) {
+    let buf = await readFile(file);
     if (!i) {
       const piexif = (await import("piexifjs")).default;
       buf = Buffer.from(

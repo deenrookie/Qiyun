@@ -92,10 +92,10 @@ Set the admin password at the prompt. The router builds target 64-bit Linux only
   <a href="https://raw.githubusercontent.com/deenrookie/Qiyun/main/docs/showcase/android-en.mp4"><img src="docs/showcase/phone-en.webp" width="23%" alt="Android photo gestures preview"></a>
 </p>
 
-| Full recording | What you will see |
+| Download recording | What you will see |
 | --- | --- |
-| [▶ Web · MP4](https://raw.githubusercontent.com/deenrookie/Qiyun/main/docs/showcase/qiyun-en.mp4) | Upload a photo → crop and adjust → save a copy → yearly recap → browse files |
-| [▶ Android · MP4](https://raw.githubusercontent.com/deenrookie/Qiyun/main/docs/showcase/android-en.mp4) | Timeline → swipe in both directions → explore memories → vault and backup settings |
+| [Web · MP4](https://raw.githubusercontent.com/deenrookie/Qiyun/main/docs/showcase/qiyun-en.mp4) | Upload a photo → crop and adjust → save a copy → yearly recap → browse files |
+| [Android · MP4](https://raw.githubusercontent.com/deenrookie/Qiyun/main/docs/showcase/android-en.mp4) | Timeline → swipe in both directions → explore memories → vault and backup settings |
 
 Recorded in Chrome and the Android 14 emulator using isolated demo libraries.
 

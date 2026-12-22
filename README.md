@@ -92,10 +92,10 @@ mkdir -p "$QIYUN_DATA"
   <a href="https://raw.githubusercontent.com/deenrookie/Qiyun/main/docs/showcase/android-zh.mp4"><img src="docs/showcase/phone-zh.webp" width="23%" alt="手机双向翻图预览"></a>
 </p>
 
-| 完整录屏 | 操作内容 |
+| 下载完整录屏 | 操作内容 |
 | --- | --- |
-| [▶ Web · MP4](https://raw.githubusercontent.com/deenrookie/Qiyun/main/docs/showcase/qiyun-zh.mp4) | 上传照片 → 裁剪调色 → 另存副本 → 年度回顾 → 文件管理 |
-| [▶ Android · MP4](https://raw.githubusercontent.com/deenrookie/Qiyun/main/docs/showcase/android-zh.mp4) | 时光 → 左右与上下翻图 → 探索回忆 → 保险库与备份设置 |
+| [Web · MP4](https://raw.githubusercontent.com/deenrookie/Qiyun/main/docs/showcase/qiyun-zh.mp4) | 上传照片 → 裁剪调色 → 另存副本 → 年度回顾 → 文件管理 |
+| [Android · MP4](https://raw.githubusercontent.com/deenrookie/Qiyun/main/docs/showcase/android-zh.mp4) | 时光 → 左右与上下翻图 → 探索回忆 → 保险库与备份设置 |
 
 网页实录来自 Chrome，安卓实录来自 Android 14 模拟器。两端使用独立的演示图库。
 

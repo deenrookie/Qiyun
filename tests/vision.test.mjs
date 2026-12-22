@@ -37,7 +37,7 @@ test(
     );
     const screenshot = await a.upload(
       "screen.png",
-      await readFile("screens/android-380-quality.png"),
+      await readFile("docs/showcase/android-vault-zh.png"),
     );
     assert.equal((await a.api("visionStatus")).enabled, false);
     const s = await indexPhotos(a);
@@ -60,11 +60,11 @@ test(
       mountain,
     );
     assert.equal(
-      (await a.api("list", { mode: "ocr", parent: "视频画质" })).items[0].id,
+      (await a.api("list", { mode: "ocr", parent: "选择备份文件夹" })).items[0].id,
       screenshot,
     );
     assert.equal(
-      (await b.api("list", { mode: "ocr", parent: "视频画质" })).total,
+      (await b.api("list", { mode: "ocr", parent: "选择备份文件夹" })).total,
       0,
     );
     const curate = await a.api("curation");
@@ -112,7 +112,7 @@ test(
       await p.keyboard.press("Escape");
       await p.click('[data-act="smart"]');
       await p.waitForSelector(".personCard");
-      await p.fill("#visualQuery", "视频画质");
+      await p.fill("#visualQuery", "选择备份文件夹");
       await p.click('[data-visual="ocr"]');
       await p.waitForSelector('[aria-label="打开 screen.png"]');
     }
