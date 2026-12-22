@@ -50,7 +50,7 @@ def notices():
 
 common=files("docs")
 common["setup-tools.py"]=Path("deploy/setup-tools.py").read_bytes()
-for doc in ("README.md","README.en.md","LICENSE","NOTICE.md"):
+for doc in ("README.md","README.zh-CN.md","LICENSE","NOTICE.md"):
     common[doc]=Path(doc).read_bytes()
 common["先读我.txt"]=Path("deploy/先读我.txt").read_bytes()
 common["THIRD-PARTY.txt"]=notices()
@@ -77,7 +77,7 @@ with tarfile.open(lin) as t:
     assert all(t.extractfile(k).read()==b for k,b in linux.items())
 source=files("brand","android","deploy","scripts","src","web","docs","tests",".cargo")
 source["web/en.json"]=Path("web/en.json").read_bytes()
-for key in ["build.rs","Cargo.lock","Cargo.toml","package.json","package-lock.json",".gitignore",".gitattributes","README.md","README.en.md","LICENSE","NOTICE.md"]:
+for key in ["build.rs","Cargo.lock","Cargo.toml","package.json","package-lock.json",".gitignore",".gitattributes","README.md","README.zh-CN.md","LICENSE","NOTICE.md"]:
     source[key]=Path(key).read_bytes()
 src=archive("source",source)
 apk=release/"qiyun-android.apk"
