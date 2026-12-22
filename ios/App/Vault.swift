@@ -1,0 +1,148 @@
+import SwiftUI
+
+func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
+
+struct Vault: View {
+    @EnvironmentObject var hub: Hub
+    @EnvironmentObject var backup: Backup
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 14) {
+                capacity
+                VStack(spacing: 0) {
+                    Entry("icloud.and.arrow.down", L("云端文件", "Cloud files"), L("浏览文件夹，下载原件到手机", "Browse folders and download originals")) {
+                        hub.path.append(Query(mode: "all", title: L("云端文件", "Cloud files")))
+                    }
+                    Entry("folder", L("本机文件", "On this device"), L("从「文件」选择并备份到云端", "Choose files to back up")) { hub.picker = true }
+                    Entry("trash", L("回收站", "Trash"), L("轻点已删除的项目即可恢复", "Tap a deleted item to restore it")) {
+                        hub.path.append(Query(mode: "trash", title: L("回收站", "Trash")))
+                    }
+                }.panel()
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        Label(L("相册备份", "Photo backup"), systemImage: "icloud.and.arrow.up").font(.headline)
+                        Spacer()
+                        Button(L("队列", "Queue")) { hub.panel = .queue }
+                    }
+                    if backup.pending.isEmpty {
+                        Text(L("选择手机上的照片和视频", "Select photos and videos on your device")).font(.subheadline).foregroundStyle(.secondary)
+                    } else {
+                        Text(backup.pending.first?.name ?? "").lineLimit(1)
+                        ProgressView(value: backup.progress)
+                        Text(backup.failure ?? "\(backup.pending.count)" + L(" 项待处理", " pending")).font(.caption)
+                    }
+                    Button {
+                        hub.local = true; hub.tab = 0; hub.missing = true
+                    } label: { Text(L("选择未备份的照片", "Select unbacked photos")).primaryAction() }
+                }.padding(18).panel()
+                Entry("clock", L("最近上传", "Recent uploads")) {
+                    hub.path.append(Query(mode: "recent", title: L("最近上传", "Recent uploads")))
+                }.panel()
+            }.padding(.horizontal, 16).padding(.top, 5).padding(.bottom, 104)
+        }.refreshable { await hub.info() }.task { await hub.info() }
+    }
+
+    var capacity: some View {
+        VStack(alignment: .leading, spacing: 17) {
+            HStack {
+                Label(L("家庭存储", "Home storage"), systemImage: "internaldrive").font(.subheadline.bold())
+                Spacer()
+                Text(hub.cloud.account.name).font(.caption)
+            }
+            if let c = hub.capacity {
+                Text(bytes(c.free) + L(" 可用", " free")).font(.title.bold()).monospacedDigit()
+                ProgressView(value: max(0, 1 - Double(c.free) / Double(max(1,c.total))))
+                Text(L("主盘已用 ", "Disk used ") + bytes(c.total - c.free) + " / " + bytes(c.total) + L("  ·  个人 ", "  ·  Mine ") + bytes(c.used))
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            } else { ProgressView() }
+        }.padding(19)
+            .background(LinearGradient(colors: [.mist, .mist, Color.sun.opacity(0.28)], startPoint: .topLeading,
+                                       endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 24))
+    }
+}
+
+struct QueuePanel: View {
+    @EnvironmentObject var backup: Backup
+    var body: some View {
+        List {
+            Section {
+                if let failure = backup.failure { Text(failure).foregroundStyle(.red) }
+                if backup.checking {
+                    Button(L("停止核对原件", "Stop verifying originals")) { backup.stopChecking() }
+                }
+                if !backup.pending.isEmpty {
+                    ProgressView(value: backup.progress)
+                    Button(backup.running ? L("暂停备份", "Pause") : L("继续备份", "Resume")) {
+                        if backup.running { backup.pause() } else { backup.resume() }
+                    }
+                }
+                Text(L("本次已处理 ", "Processed this session ") + "\(backup.completed)").monospacedDigit()
+            } footer: {
+                Text(L("系统可能暂缓后台传输。再次打开栖云会从已确认的分块继续。", "iOS may defer transfers. Reopen Qiyun to resume from the last confirmed chunk."))
+            }
+            Section("\(backup.pending.count)" + L(" 项待处理", " pending")) {
+                ForEach(backup.pending) { item in
+                    Label(item.name, systemImage: item.asset == nil ? "doc" : "photo")
+                        .swipeActions {
+                            if !backup.running {
+                                Button(L("移出队列", "Remove"), role: .destructive) { backup.remove(item) }
+                            }
+                        }
+                }
+            }
+        }.navigationTitle(L("备份队列", "Backup queue")).scrollContentBackground(.hidden).background(Color.paper)
+    }
+}
+
+struct Settings: View {
+    @EnvironmentObject var session: Session
+    @EnvironmentObject var hub: Hub
+    @EnvironmentObject var backup: Backup
+    @State private var devices = [Device]()
+    @State private var confirm = false
+    @State private var message: String?
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent(L("账号", "Account"), value: hub.cloud.account.name)
+                Text(hub.cloud.account.base.absoluteString).font(.footnote).textSelection(.enabled)
+                HStack { Text(L("界面语言", "Language")); Spacer(); LanguageSwitch() }
+            }
+            Section(L("登录设备", "Signed-in devices")) {
+                ForEach(devices) { device in
+                    HStack {
+                        Text(device.name)
+                        Spacer()
+                        if device.current { Text(L("本机", "Current")).foregroundStyle(.secondary) }
+                        else {
+                            Button(L("吊销", "Revoke"), role: .destructive) {
+                                Task {
+                                    do { try await hub.cloud.change("revoke", ["session": device.id]); await load() }
+                                    catch { message = error.localizedDescription }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Button(L("退出登录", "Sign out"), role: .destructive) { confirm = true }
+        }.navigationTitle(L("账号与设备", "Account and devices"))
+            .scrollContentBackground(.hidden).background(Color.paper).task { await load() }.problem($message)
+            .confirmationDialog(L("退出后将停止当前账号的传输", "Signing out stops transfers for this account"),
+                                isPresented: $confirm, titleVisibility: .visible) {
+                Button(L("退出登录", "Sign out"), role: .destructive) {
+                    let client = hub.cloud
+                    backup.disconnect()
+                    Account.clear()
+                    hub.panel = nil
+                    session.account = nil
+                    Task { _ = try? await client.change("logout") }
+                }
+            }
+    }
+    func load() async {
+        do { devices = try await hub.cloud.call("sessions") }
+        catch { if !Task.isCancelled { message = error.localizedDescription } }
+    }
+}

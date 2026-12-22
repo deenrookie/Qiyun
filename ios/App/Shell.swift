@@ -1,0 +1,240 @@
+import SwiftUI
+import Photos
+import UniformTypeIdentifiers
+
+enum Panel: String, Identifiable {
+    case settings, queue, search, albums
+    var id: Self { self }
+}
+
+@MainActor final class Hub: ObservableObject {
+    let cloud: Cloud
+    @Published var tab = 0
+    @Published var local = false
+    @Published var album = ""
+    @Published var albumName = ""
+    @Published var mode = "timeline"
+    @Published var missing = false
+    @Published var path = [Query]()
+    @Published var panel: Panel?
+    @Published var picker = false
+    @Published var refresh = 0
+    @Published var error: String?
+    @Published var selected = Set<String>()
+    @Published var choosing = false
+    @Published var capacity: Capacity?
+    @Published var albums: [Album] = []
+    @Published var map = false
+    @Published var query = ""
+    @Published var items: [Item] = []
+    @Published var total = 0
+    @Published var fetching = false
+    @Published var current = Query()
+    @Published var loadError: String?
+    private var generation = UUID()
+    let cache = NSCache<NSString, UIImage>()
+
+    init(_ cloud: Cloud) {
+        self.cloud = cloud
+        cache.totalCostLimit = 56 * 1024 * 1024
+    }
+
+    func reload() { refresh += 1 }
+    func reset() { choosing = false; selected.removeAll() }
+    func toggle(_ row: Item) {
+        choosing = true
+        if !selected.insert(row.id).inserted { selected.remove(row.id) }
+    }
+    func info() async {
+        do {
+            capacity = try await cloud.call("me")
+            let data: Albums = try await cloud.call("summary")
+            albums = data.albums
+        } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+    }
+
+    func fetch(_ q: Query, more: Bool = false) async {
+        if more && (fetching || items.count >= total || current != q) { return }
+        let id = UUID()
+        generation = id
+        if !more {
+            if current != q { items = []; reset() }
+            current = q
+        }
+        loadError = nil
+        fetching = true
+        defer { if id == generation { fetching = false } }
+        do {
+            if q.mode == "local" {
+                let data = await Library.list(q.parent)
+                guard id == generation else { return }
+                items = data; total = data.count
+            } else {
+                let page = try await cloud.list(q, skip: more ? items.count : 0)
+                guard id == generation else { return }
+                if more {
+                    let known = Set(items.map(\.id))
+                    let new = page.items.filter { !known.contains($0.id) }
+                    items += new
+                    total = new.isEmpty ? items.count : page.total
+                } else { items = page.items; total = page.total }
+            }
+            selected.formIntersection(items.map(\.id))
+        } catch { if id == generation && !Task.isCancelled { loadError = error.localizedDescription } }
+    }
+}
+
+struct Shell: View {
+    @Environment(\.scenePhase) var phase
+    @Environment(\.accessibilityReduceMotion) var reduced
+    @AppStorage("language") var language = Locale.preferredLanguages.first?.hasPrefix("zh") == true ? "zh" : "en"
+    @StateObject var hub: Hub
+    @StateObject var backup: Backup
+    @Namespace private var indicator
+    init(account: Account) {
+        let client = Cloud(account: account)
+        _hub = StateObject(wrappedValue: Hub(client))
+        _backup = StateObject(wrappedValue: Backup(client))
+    }
+
+    var body: some View {
+        NavigationStack(path: $hub.path) {
+            VStack(spacing: 0) {
+                header
+                Group {
+                    switch hub.tab {
+                    case 1: Explore()
+                    case 2: Vault()
+                    default: Timeline(query: Query(mode: hub.local ? "local" : hub.mode, parent: hub.local ? hub.album : ""))
+                    }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.opacity)
+            }
+            .background(Color.paper.ignoresSafeArea())
+            .overlay(alignment: .bottom) { if !hub.choosing { navigation } }
+            .navigationDestination(for: Query.self) { q in
+                Timeline(query: q).background(Color.paper.ignoresSafeArea())
+                    .navigationTitle(q.title).navigationBarTitleDisplayMode(.inline)
+            }
+            .toolbar(.hidden, for: .navigationBar)
+        }
+        .id(language)
+        .sheet(item: $hub.panel) { panel in
+            NavigationStack {
+                Group {
+                    switch panel {
+                    case .settings: Settings()
+                    case .queue: QueuePanel()
+                    case .search: SearchPanel()
+                    case .albums: AlbumPanel()
+                    }
+                }.navigationBarTitleDisplayMode(.inline).toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button(L("关闭", "Close")) { hub.panel = nil } }
+                }
+            }.presentationDragIndicator(.visible)
+        }
+        .fileImporter(isPresented: $hub.picker, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            do {
+                let files = try result.get()
+                hub.panel = .queue
+                Task { await backup.stage(files) }
+            } catch { hub.error = error.localizedDescription }
+        }
+        .environmentObject(hub).environmentObject(backup)
+        .problem($hub.error)
+        .task { backup.resume(automatic: true); await hub.info() }
+        .onChange(of: phase) {
+            if phase == .active {
+                backup.resume(automatic: true)
+                if hub.local { hub.reload() }
+            }
+        }
+        .onChange(of: backup.running) {
+            if !backup.running { hub.reload(); Task { await hub.info() } }
+        }
+    }
+
+    var header: some View {
+        HStack {
+            Menu {
+                Button(L("本地相册", "Local photos"), systemImage: "photo.on.rectangle") {
+                    hub.reset(); hub.tab = 0; hub.local = true
+                }
+                Button(L("选择本机文件", "Choose files"), systemImage: "folder") { hub.picker = true }
+                Button(L("备份队列", "Backup queue"), systemImage: "icloud.and.arrow.up") { hub.panel = .queue }
+            } label: {
+                Image("Mark").resizable().scaledToFit().frame(width: 39, height: 39).bubble()
+                    .overlay(alignment: .bottomTrailing) {
+                        Image(systemName: backup.running ? "arrow.up.circle.fill" : "plus.circle.fill")
+                            .symbolRenderingMode(.palette).foregroundStyle(.white, Color.pine)
+                    }
+            }.accessibilityLabel(L("上传与备份", "Upload and backup"))
+            Spacer()
+            if hub.choosing {
+                Button(L("完成", "Done")) { hub.reset() }
+            } else if hub.tab == 2 {
+                Button { hub.panel = .queue } label: {
+                    Label(backup.running ? "\(backup.pending.count)" : L("备份队列", "Backups"),
+                          systemImage: backup.running ? "arrow.up.circle" : "icloud.and.arrow.up")
+                        .font(.subheadline.weight(.medium)).padding(.horizontal, 17).frame(height: 42)
+                        .background(.white.opacity(0.78), in: Capsule())
+                }
+            } else {
+                HStack(spacing: 2) {
+                    if hub.tab == 0 {
+                        segment("cloud", L("云端", "Cloud"), !hub.local) { hub.local = false }
+                        segment("iphone", L("本地", "Local"), hub.local) { hub.local = true }
+                    } else {
+                        segment("photo.on.rectangle.angled", L("相册", "Albums"), !hub.map) { hub.map = false }
+                        segment("safari", L("地点", "Places"), hub.map) { hub.map = true }
+                    }
+                }.padding(4).background(Color.ink.opacity(0.065), in: Capsule())
+            }
+            Spacer()
+            switch hub.tab {
+            case 1:
+                Button { hub.reload() } label: { Image(systemName: "arrow.triangle.2.circlepath").bubble() }
+                    .accessibilityLabel(L("刷新", "Refresh"))
+            case 2:
+                Button { hub.panel = .settings } label: { Image(systemName: "gearshape").bubble() }
+                    .accessibilityLabel(L("设置", "Settings"))
+            default: FilterMenu()
+            }
+        }.padding(.horizontal, 16).padding(.vertical, 7).buttonStyle(Touch())
+    }
+    func segment(_ icon: String, _ title: String, _ active: Bool, _ action: @escaping () -> Void) -> some View {
+        Button { withAnimation(reduced ? nil : .easeOut(duration: 0.19)) { action() } } label: {
+            Image(systemName: icon).frame(width: 66, height: 37)
+                .foregroundStyle(active ? .white : Color.ink)
+                .background { if active { Capsule().fill(Color.pine).matchedGeometryEffect(id: "source", in: indicator) } }
+                .contentShape(Capsule())
+        }.accessibilityLabel(title).accessibilityAddTraits(active ? .isSelected : [])
+    }
+    var navigation: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 0) {
+                ForEach(0..<3) { i in
+                    Button {
+                        hub.reset()
+                        withAnimation(reduced ? nil : .easeOut(duration: 0.19)) { hub.tab = i }
+                    } label: {
+                        VStack(spacing: 3) {
+                            Image(systemName: ["camera.aperture", "safari", "shield"][i]).font(.title3)
+                            Text([L("时光", "Timeline"), L("探索", "Explore"), L("保险库", "Vault")][i])
+                                .font(.caption2.weight(.medium)).lineLimit(1).minimumScaleFactor(0.72)
+                        }.frame(maxWidth: .infinity).frame(height: 54)
+                            .foregroundStyle(hub.tab == i ? .white : Color.ink)
+                            .background {
+                                if hub.tab == i { Capsule().fill(Color.pine).matchedGeometryEffect(id: "tab", in: indicator) }
+                            }.contentShape(Capsule())
+                    }.accessibilityAddTraits(hub.tab == i ? .isSelected : [])
+                }
+            }.padding(5).background(.regularMaterial, in: Capsule()).overlay(Capsule().stroke(.white.opacity(0.8)))
+            Button { hub.panel = .search } label: {
+                Image(systemName: "magnifyingglass").font(.title2).frame(width: 62, height: 62)
+                    .background(.regularMaterial, in: Circle()).overlay(Circle().stroke(.white.opacity(0.8)))
+            }.accessibilityLabel(L("搜索", "Search"))
+        }.buttonStyle(Touch()).frame(maxWidth: 400).shadow(color: .black.opacity(0.12), radius: 12, y: 6)
+            .padding(.horizontal, 22).padding(.bottom, 7)
+    }
+}

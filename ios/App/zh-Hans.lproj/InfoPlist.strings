@@ -1,0 +1,5 @@
+"CFBundleDisplayName" = "栖云";
+"NSLocalNetworkUsageDescription" = "连接家庭网络中的栖云服务器。";
+"NSCameraUsageDescription" = "扫描栖云登录二维码。";
+"NSPhotoLibraryUsageDescription" = "只展示你授权的照片和视频，浏览不会上传。";
+"NSPhotoLibraryAddUsageDescription" = "将你选择的云端原件保存到系统相册。";

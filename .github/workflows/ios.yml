@@ -1,0 +1,86 @@
+name: iOS
+on:
+  push:
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios.yml'
+      - 'src/**'
+      - 'Cargo.*'
+      - 'build.rs'
+  pull_request:
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios.yml'
+      - 'src/**'
+      - 'Cargo.*'
+      - 'build.rs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Generate Xcode project and boot iPhone
+        working-directory: ios
+        run: |
+          xcodebuild -version
+          command -v xcodegen || brew install xcodegen
+          python3 - <<'PY'
+          import json, os, subprocess
+          devices = json.loads(subprocess.check_output(['xcrun','simctl','list','devices','available','--json']))['devices']
+          phone = next(d for runtime, rows in reversed(list(devices.items())) if '.iOS-' in runtime for d in rows if d['name'].startswith('iPhone'))
+          with open(os.environ['GITHUB_ENV'], 'a') as f:
+              print('PHONE=' + phone['udid'], file=f)
+          subprocess.run(['xcrun','simctl','boot',phone['udid']],check=True)
+          PY
+          xcodegen generate
+      - name: Build unsigned Release for iPhone and iPad
+        working-directory: ios
+        run: |
+          xcodebuild -quiet -project Qiyun.xcodeproj -scheme Qiyun -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+          ditto -c -k --keepParent build/Build/Products/Release-iphoneos/Qiyun.app build/Qiyun-unsigned.zip
+      - name: Test against an isolated Rust server
+        run: |
+          cargo build --locked --quiet
+          export QIYUN_DATA="$RUNNER_TEMP/qiyun-test" QIYUN_BIND=127.0.0.1:19482 QIYUN_ADMIN=ios_test QIYUN_PROFILE=router
+          export QIYUN_PASSWORD="$(uuidgen)"
+          target/debug/qiyun > "$RUNNER_TEMP/server.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          curl -fsS --retry 25 --retry-delay 1 --retry-connrefused "http://$QIYUN_BIND/" >/dev/null
+          kill -0 "$pid"
+          cd ios
+          echo "import XCTest
+          final class RustTests: CloudTests {
+              @MainActor func testRustRoundTrip() async throws { try await roundTrip(\"$QIYUN_PASSWORD\") }
+          }" > Tests/LocalFixture.swift
+          xcodegen generate
+          xcrun simctl bootstatus "$PHONE" -b
+          xcodebuild -quiet -project Qiyun.xcodeproj -scheme Qiyun -destination "id=$PHONE" -derivedDataPath build -parallel-testing-enabled NO -resultBundlePath build/Tests.xcresult test
+          ditto -c -k --keepParent build/Build/Products/Debug-iphonesimulator/Qiyun.app build/Qiyun-simulator.zip
+      - name: Export UI previews
+        if: always()
+        working-directory: ios
+        run: |
+          if [ -d build/Tests.xcresult ]; then
+            xcrun xcresulttool export attachments --path build/Tests.xcresult --output-path build/previews
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Qiyun-iOS-${{ github.run_number }}
+          path: |
+            ios/build/*.zip
+            ios/build/previews/*.png
+            ios/build/previews/*.jpeg
+          retention-days: 14
