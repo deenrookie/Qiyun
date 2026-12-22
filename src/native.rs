@@ -267,10 +267,40 @@ fn rename(src: &FsPath, dst: &FsPath) -> std::io::Result<()> {
         Err(std::io::Error::last_os_error())
     }
 }
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(target_os = "macos")]
+fn rename(src: &FsPath, dst: &FsPath) -> std::io::Result<()> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let a = CString::new(src.as_os_str().as_bytes())?;
+    let b = CString::new(dst.as_os_str().as_bytes())?;
+    // Like RENAME_NOREPLACE, this fails atomically if another process created dst.
+    if unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_EXCL) } == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn rename(_src: &FsPath, _dst: &FsPath) -> std::io::Result<()> {
     Err(std::io::Error::other("当前平台不支持无覆盖移动"))
 }
+#[cfg(all(test, any(target_os = "macos", target_os = "linux", windows)))]
+#[test]
+fn move_preserves_existing_destination() -> std::io::Result<()> {
+    let dir = std::env::temp_dir().join(crate::random());
+    fs::create_dir(&dir)?;
+    let src = dir.join("incoming");
+    let dst = dir.join("original");
+    fs::write(&src, b"new")?;
+    fs::write(&dst, b"old")?;
+    assert!(rename(&src, &dst).is_err());
+    assert_eq!(fs::read(&dst)?, b"old");
+    fs::remove_file(&dst)?;
+    rename(&src, &dst)?;
+    assert_eq!(fs::read(&dst)?, b"new");
+    fs::remove_file(dst)?;
+    fs::remove_dir(dir)
+}
+
 pub fn sync_dir(dir: &FsPath) -> Result<()> {
     #[cfg(unix)]
     fs::File::open(dir)?.sync_all()?;

@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -52,6 +52,7 @@ jobs:
       - name: Test against an isolated Rust server
         run: |
           cargo build --locked --quiet
+          cargo test --locked --quiet move_preserves_existing_destination
           export QIYUN_DATA="$RUNNER_TEMP/qiyun-test" QIYUN_BIND=127.0.0.1:19482 QIYUN_ADMIN=ios_test QIYUN_PROFILE=router
           export QIYUN_PASSWORD="$(uuidgen)"
           target/debug/qiyun > "$RUNNER_TEMP/server.log" 2>&1 &
