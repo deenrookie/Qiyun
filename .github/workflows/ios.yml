@@ -31,7 +31,11 @@ concurrency:
 jobs:
   build:
     runs-on: ${{ inputs.runner || 'macos-26-intel' }}
-    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [device, simulator]
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,10 +52,12 @@ jobs:
           cd "$GITHUB_WORKSPACE/ios"
           "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
       - name: Type-check Swift sources for iPhone
+        if: matrix.package == 'device'
         working-directory: ios
         run: |
           xcrun --sdk iphoneos swiftc -typecheck -parse-as-library -swift-version 5 -target arm64-apple-ios17.0 -module-name Qiyun App/*.swift
       - name: Boot iPhone simulator
+        if: matrix.package == 'simulator'
         run: |
           python3 - <<'PY'
           import json, os, subprocess
@@ -62,15 +68,18 @@ jobs:
           subprocess.run(['xcrun','simctl','boot',phone['udid']],check=True)
           PY
       - name: Build unsigned Release for iPhone and iPad
+        if: matrix.package == 'device'
         working-directory: ios
         run: |
           xcodebuild -quiet -project Qiyun.xcodeproj -scheme Qiyun -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
           ditto -c -k --keepParent build/Build/Products/Release-iphoneos/Qiyun.app build/Qiyun-unsigned.zip
       - name: Build Rust and test exclusive moves
+        if: matrix.package == 'simulator'
         run: |
           cargo build --locked --quiet
           cargo test --locked --quiet move_preserves_existing_destination
       - name: Test against an isolated Rust server
+        if: matrix.package == 'simulator'
         run: |
           export QIYUN_DATA="$RUNNER_TEMP/qiyun-test" QIYUN_BIND=127.0.0.1:19482 QIYUN_ADMIN=ios_test QIYUN_PROFILE=router
           export QIYUN_PASSWORD="$(uuidgen)"
@@ -89,6 +98,7 @@ jobs:
           xcodebuild -quiet -project Qiyun.xcodeproj -scheme Qiyun -destination "id=$PHONE" -derivedDataPath build -parallel-testing-enabled NO -resultBundlePath build/Tests.xcresult test
           xcrun xcresulttool get test-results summary --path build/Tests.xcresult
       - name: Package simulator app without hosted test bundles
+        if: matrix.package == 'simulator'
         working-directory: ios
         run: |
           xcodebuild -quiet -project Qiyun.xcodeproj -scheme Qiyun -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath build/package ONLY_ACTIVE_ARCH=NO build
@@ -98,7 +108,7 @@ jobs:
           xcrun simctl launch "$PHONE" cn.qiyun.home.ios
           ditto -c -k --keepParent "$app" build/Qiyun-simulator.zip
       - name: Export UI previews
-        if: always()
+        if: always() && matrix.package == 'simulator'
         working-directory: ios
         run: |
           if [ -d build/Tests.xcresult ]; then
@@ -109,7 +119,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
         with: &artifact
-          name: Qiyun-iOS-${{ github.run_number }}
+          name: Qiyun-iOS-${{ matrix.package }}-${{ github.run_number }}
           if-no-files-found: error
           overwrite: true
           path: |

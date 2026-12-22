@@ -25,7 +25,7 @@ Select **Qiyun** and an iPhone or iPad simulator, then press **⌘R**. Use **⌘
 
 ## Automated builds
 
-GitHub Actions builds an unsigned device app and runs simulator tests against a disposable, loopback-only Rust server in router mode. The workflow runs on relevant pushes and pull requests, or manually with **Run workflow**. Download the workflow artifact from a successful run and extract it. The simulator package needs a compatible Mac and simulator runtime.
+GitHub Actions builds an unsigned device app and runs simulator tests against a disposable, loopback-only Rust server in router mode. The workflow runs on relevant pushes and pull requests, or manually with **Run workflow**. The device and simulator jobs run in parallel. Download the simulator artifact from a successful run and extract it. The simulator package needs a compatible Mac and simulator runtime.
 
 ```sh
 ditto -x -k Qiyun-simulator.zip Simulator
