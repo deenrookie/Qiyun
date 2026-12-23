@@ -65,14 +65,7 @@ final class HomeBar extends LinearLayout {
             status.setText(state);
             dot.setBackground(m.box(color, 5, 0));
         }
-        badge.clearAnimation();
-        if (busy) {
-            android.view.animation.AlphaAnimation pulse = new android.view.animation.AlphaAnimation(.48f, 1f);
-            pulse.setDuration(780);
-            pulse.setRepeatMode(android.view.animation.Animation.REVERSE);
-            pulse.setRepeatCount(android.view.animation.Animation.INFINITE);
-            badge.startAnimation(pulse);
-        }
+        // The progress card carries live state. Keep this icon static during long transfers.
     }
 
     void action(String glyph, String desc, View.OnClickListener fn) {
@@ -86,7 +79,7 @@ final class HomeBar extends LinearLayout {
             @Override
             protected void onMeasure(int w, int h) {
                 int width = Math.min(m.dp(132), MeasureSpec.getSize(w) - m.dp(8));
-                super.onMeasure(MeasureSpec.makeMeasureSpec(Math.max(0, width), MeasureSpec.EXACTLY), h);
+                super.onMeasure(MeasureSpec.makeMeasureSpec(Math.max(0, width) & ~1, MeasureSpec.EXACTLY), h);
             }
         };
         m.overlay(center, strip, F, 48, C, 0, 0);

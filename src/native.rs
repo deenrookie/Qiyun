@@ -400,9 +400,26 @@ impl Moves {
     // Write intent first. A SQLite marker in the same transaction distinguishes a
     // committed move from a crash before commit. All writers use BEGIN IMMEDIATE.
     pub fn commit(self, app: &App, tx: Transaction<'_>) -> Result<()> {
+        self.commit_inner(app, tx, false)
+    }
+    // Only independent, newly staged files can share directory barriers.
+    // Directory moves and existing mutations keep their original ordering.
+    pub fn commit_batch(self, app: &App, tx: Transaction<'_>) -> Result<()> {
+        self.commit_inner(app, tx, true)
+    }
+    fn commit_inner(self, app: &App, tx: Transaction<'_>, batch: bool) -> Result<()> {
         if self.0.is_empty() {
             tx.commit()?;
             return Ok(());
+        }
+        // File fsync alone does not guarantee that the staging names survive
+        // a crash. Persist the shared source directory before publishing intent.
+        if batch {
+            let step = &self.0[0];
+            let base = app.pool(&step.pool)?;
+            let stage = base.join(step.from.parent().context("missing stage directory")?);
+            sync_dir(&stage)?;
+            sync_dir(stage.parent().context("missing storage directory")?)?;
         }
         let nonce = random();
         let dir = app.root.join("journal");
@@ -417,10 +434,25 @@ impl Moves {
         tx.execute("INSERT INTO fs_commits VALUES(?)", [&nonce])?;
         let mut done = 0;
         let result = (|| -> Result<()> {
+            let mut dirs = HashSet::new();
             for step in &self.0 {
                 step.apply(app, false)?;
                 done += 1;
-                step.sync(app)?;
+                if batch {
+                    let base = app.pool(&step.pool)?;
+                    dirs.insert(base.join(step.from.parent().unwrap()));
+                    for ancestor in step.to.parent().unwrap().ancestors() {
+                        dirs.insert(base.join(ancestor));
+                    }
+                } else {
+                    step.sync(app)?;
+                }
+            }
+            // Persist new nested directories as well as both ends of each rename.
+            let mut dirs: Vec<_> = dirs.into_iter().collect();
+            dirs.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
+            for dir in dirs {
+                sync_dir(&dir)?;
             }
             tx.commit()?;
             Ok(())
@@ -431,6 +463,7 @@ impl Moves {
                 step.sync(app)?;
             }
             fs::remove_file(&log)?;
+            sync_dir(&dir)?;
             return Err(e);
         }
         if fs::remove_file(&log).is_ok()
@@ -457,6 +490,16 @@ pub fn recover(app: &App, c: &Connection) -> Result<()> {
         if !c.has("SELECT 1 FROM fs_commits WHERE id=?", [&name])? {
             let steps: Vec<Step> = serde_json::from_slice(&fs::read(e.path())?)?;
             for step in steps.iter().rev() {
+                // An untouched batch item can still have its private staged
+                // source and no destination directory. Never move an external
+                // file into a stage that is already occupied.
+                if step.from.parent() == Some(FsPath::new(".qiyun/batches")) {
+                    let src = checked(app.pool(&step.pool)?, &step.from, false)?;
+                    if plain(&src)?.is_some() {
+                        sync_dir(src.parent().unwrap())?;
+                        continue;
+                    }
+                }
                 step.apply(app, true)?;
                 step.sync(app)?;
             }

@@ -99,7 +99,7 @@ struct Item: Identifiable, Decodable, Hashable {
     enum CodingKeys: String, CodingKey { case id, name, kind, size, shot, mine, hash, star, meta }
 }
 struct Page: Decodable { let items: [Item]; let total: Int }
-struct Capacity: Decodable { let free, used, total: Int64; let profile: String }
+struct Capacity: Decodable { let free, used, total: Int64; let profile: String; let batchV1: Bool? }
 struct Album: Identifiable, Decodable { let id, name, role: String; let cover: String?; let total: Int }
 struct Albums: Decodable { let albums: [Album] }
 struct Month: Identifiable, Decodable { let id, key: String; let count: Int }

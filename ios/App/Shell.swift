@@ -25,7 +25,38 @@ enum Panel: String, Identifiable {
     @Published var capacity: Capacity?
     @Published var albums: [Album] = []
     @Published var map = false
-    @Published var items: [Item] = []
+    @Published var items: [Item] = [] {
+        didSet { missingRevision = nil; missingRows = []; missingDays = nil }
+    }
+    private(set) var localDays: [Date: [Item]] = [:]
+    private var missingRevision: Int?
+    private var missingRows: [Item] = []
+    private var missingDays: [Date: [Item]]?
+
+    // Meter updates, selection changes and opening a sheet don't change
+    // which local originals are backed up. Keep those renders cheap.
+    func unbacked(_ backup: Backup) -> [Item] {
+        guard current.mode == "local" else { return [] }
+        if missingRevision != backup.revision {
+            missingRows = items.filter { !backup.known($0) }
+            missingDays = nil
+            missingRevision = backup.revision
+        }
+        return missingRows
+    }
+
+    func photoDays(_ backup: Backup) -> [Date: [Item]] {
+        guard missing else { return localDays }
+        let rows = unbacked(backup)
+        if let missingDays { return missingDays }
+        let ids = Set(rows.lazy.map(\.id))
+        let days = localDays.compactMapValues { group -> [Item]? in
+            let filtered = group.filter { ids.contains($0.id) }
+            return filtered.isEmpty ? nil : filtered
+        }
+        missingDays = days
+        return days
+    }
     @Published var total = 0
     @Published var fetching = false
     @Published var current = Query()
@@ -58,7 +89,7 @@ enum Panel: String, Identifiable {
         let id = UUID()
         generation = id
         if !more {
-            if current != q { items = []; reset() }
+            if current != q { items = []; localDays = [:]; reset() }
             current = q
         }
         loadError = nil
@@ -68,7 +99,8 @@ enum Panel: String, Identifiable {
             if q.mode == "local" {
                 let data = await Library.list(q.parent)
                 guard id == generation else { return }
-                items = data; total = data.count
+                localDays = data.days
+                items = data.rows; total = data.rows.count
             } else {
                 let page = try await cloud.list(q, skip: more ? items.count : 0)
                 guard id == generation else { return }
@@ -165,7 +197,7 @@ struct Shell: View {
             } label: {
                 Image("Mark").resizable().scaledToFit().frame(width: 39, height: 39).bubble()
                     .overlay(alignment: .bottomTrailing) {
-                        Image(systemName: backup.running ? "arrow.up.circle.fill" : "plus.circle.fill")
+                        Image(systemName: backup.running || backup.preparation != nil ? "arrow.up.circle.fill" : "plus.circle.fill")
                             .symbolRenderingMode(.palette).foregroundStyle(.white, Color.pine)
                     }
             }.accessibilityLabel(L("上传与备份", "Upload and backup"))
@@ -174,7 +206,7 @@ struct Shell: View {
                 Button(L("完成", "Done")) { hub.reset() }
             } else if hub.tab == 2 {
                 Button { hub.panel = .queue } label: {
-                    Label(backup.running ? "\(backup.pending.count)" : L("备份队列", "Backups"),
+                    Label(backup.preparation != nil ? L("准备中", "Preparing") : backup.running ? "\(backup.pending.count)" : L("备份队列", "Backups"),
                           systemImage: backup.running ? "arrow.up.circle" : "icloud.and.arrow.up")
                         .font(.subheadline.weight(.medium)).padding(.horizontal, 17).frame(height: 42)
                         .background(.white.opacity(0.78), in: Capsule())

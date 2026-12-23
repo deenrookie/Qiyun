@@ -82,18 +82,32 @@ final class BackupMarkers {
             try {
                 Backup reader = new Backup(m.getApplicationContext());
                 CloudIndex index = CloudIndex.read(new Client(m.prefs), reader::check);
-                for (JSONObject f : items) {
+                int[] results = new int[items.size()];
+                int start = 0;
+                long last = android.os.SystemClock.elapsedRealtime();
+                for (int i = 0; i < items.size(); i++) {
                     reader.check();
+                    JSONObject f = items.get(i);
                     try {
                         boolean present =
                             index.mayContain(f.optLong("size", -1)) &&
                             index.contains(reader.fingerprint(DevicePhotos.uri(f)));
-                        m.runOnUiThread(() -> {
-                            if (token == request) display(f, present ? LocalFiles.SAVED : LocalFiles.MISSING);
-                        });
+                        results[i] = present ? LocalFiles.SAVED : LocalFiles.MISSING;
                     } catch (InterruptedException e) {
                         return;
                     } catch (Exception unreadable) {}
+                    long tick = android.os.SystemClock.elapsedRealtime();
+                    if (i + 1 == items.size() || i - start >= 31 || tick - last >= 150) {
+                        int from = start, end = i + 1;
+                        m.runOnUiThread(() -> {
+                            if (token != request) return;
+                            for (int j = from; j < end; j++) {
+                                if (results[j] != LocalFiles.UNKNOWN) display(items.get(j), results[j]);
+                            }
+                        });
+                        last = tick;
+                        start = end;
+                    }
                 }
             } catch (Exception unavailable) {} finally {
                 m.runOnUiThread(() -> {

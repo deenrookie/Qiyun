@@ -25,20 +25,24 @@ final class Backup {
     private String lastError = "";
     volatile boolean stopped;
 
+    static volatile BackupPlan preparation;
     static volatile long revision;
+    volatile int processed;
+    volatile String phase = "";
     volatile int total, position, percent = -1;
     private boolean manualSelection;
     private long lastWrite;
 
     static void release() {
         current = null;
+        preparation = null;
         active.set(false);
         revision++;
     }
 
     String counter() {
-        if (position == 0) return Lang.t("正在准备备份…");
-        return position + " / " + total + (percent < 0 ? "" : "  ·  " + percent + "%");
+        if (position == 0) return phase.isEmpty() ? Lang.t("正在准备备份…") : phase;
+        return position + " / " + total + (percent < 0 ? "" : "  ·  " + percent + "%") + rate;
     }
 
     Backup(Context ctx) {
@@ -105,25 +109,47 @@ final class Backup {
 
     // Manual selections never expand into a directory scan, even after process death.
     void selected(List<Item> files, boolean onlyMissing) {
+        selected(BackupPlan.items(files), onlyMissing);
+    }
+
+    void selected(BackupPlan plan, boolean onlyMissing) {
         manualSelection = true;
+        preparation = plan;
         current = this;
         batch = UUID.randomUUID().toString();
+        Set<Uri> previous = null, acquired = new HashSet<>();
+        boolean saved = false;
         try {
+            status(Lang.t("正在准备备份…"));
+            List<Item> files = plan.prepare();
             status(Lang.t("正在保存备份任务…"));
             for (Item f : files) {
-                if (!DocumentsContract.isTreeUri(f.uri) && DocumentsContract.isDocumentUri(context, f.uri)) {
+                plan.check();
+                if (!"media".equals(f.uri.getAuthority()) && !DocumentsContract.isTreeUri(f.uri)
+                    && DocumentsContract.isDocumentUri(context, f.uri)) {
+                    if (previous == null) {
+                        previous = new HashSet<>();
+                        for (UriPermission p : resolver.getPersistedUriPermissions())
+                            if (p.isReadPermission()) previous.add(p.getUri());
+                    }
                     try {
                         resolver.takePersistableUriPermission(f.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        if (!previous.contains(f.uri)) acquired.add(f.uri);
                     } catch (SecurityException ignored) {}
                 }
             }
             Periodic.arm(context, false);
-            queue.enqueue("", files, onlyMissing, batch);
+            queue.enqueue("", files, onlyMissing, batch, plan);
+            saved = true;
+            total = files.size();
+            preparation = null;
             if (prefs.getBoolean("queuePaused", false)) pause();
             connect();
             drain(false, batch);
             check();
             report(failed == 0 ? Lang.t("手动备份完成") : Lang.t("手动备份有未完成项"));
+        } catch (java.util.concurrent.CancellationException e) {
+            report(Lang.t("已取消准备"));
         } catch (InterruptedException e) {
             if (userPaused) queue.pause(batch);
             report(Lang.t("手动备份已暂停"));
@@ -131,15 +157,22 @@ final class Backup {
             lastError = reason(e);
             report(Lang.t("手动备份中断"));
         } finally {
+            if (!saved) for (Uri uri : acquired) {
+                try {
+                    resolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                } catch (SecurityException ignored) {}
+            }
+            preparation = null;
             finish(false, false);
         }
     }
 
     private void connect() throws Exception {
         check();
-        status(Lang.t("正在连接家庭云…"));
+        phase = Lang.t("正在连接家庭云…");
+        status(phase);
         client = new Client(prefs);
-        client.call(new JSONObject().put("action", "me"));
+        batches = client.supportsBatch();
     }
 
     private void report(String label) {
@@ -175,7 +208,126 @@ final class Backup {
         }
     }
 
+    private boolean batches;
+    private int width = 16;
+    private long started;
+    volatile String rate = "";
+
+    private List<String> destination(Item f) {
+        List<String> dest = new ArrayList<>(Arrays.asList("手机备份", prefs.getString("device", "Android")));
+        dest.addAll(f.path);
+        return dest;
+    }
+
+    private void releaseGrant(Item f, boolean folders) {
+        if (!folders && !"media".equals(f.uri.getAuthority()) && !DocumentsContract.isTreeUri(f.uri) && DocumentsContract.isDocumentUri(context, f.uri)) {
+            try {
+                resolver.releasePersistableUriPermission(f.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (SecurityException ignored) {}
+        }
+    }
+
+    private static final java.util.regex.Pattern VIDEO =
+        java.util.regex.Pattern.compile("(?i).*\\.(mov|mp4|m4v|webm|mkv|avi|mts|m2ts)$");
+
+    private long smallSize(Item f) {
+        if (VIDEO.matcher(f.name).matches()) return -1;
+        try (Cursor c = resolver.query(f.uri, new String[]{"_size"}, null, null, null)) {
+            if (c != null && c.moveToFirst() && !c.isNull(0)) return c.getLong(0);
+        } catch (RuntimeException ignored) {}
+        return -1;
+    }
+
+    // Keep only URIs and hashes, never an entire batch of pictures in memory.
+    private int sendSmall(List<BackupQueue.Task> tasks, int start, boolean folders, boolean verify)
+        throws Exception {
+        int bytes = 0, end = start;
+        boolean missing = tasks.get(start).onlyMissing;
+        for (; end < tasks.size() && end - start < width; end++) {
+            check();
+            BackupQueue.Task row = tasks.get(end);
+            if (row.onlyMissing != missing) break;
+            long size = smallSize(row.file);
+            if (size < 0 || size > (4 << 20) || bytes + size > (16 << 20)) break;
+            bytes += (int)size;
+        }
+        if (end - start < 2) return 0;
+        List<BackupQueue.Task> group = tasks.subList(start, end);
+        List<Item> send = new ArrayList<>();
+        List<Fingerprint> hashes = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        JSONArray manifest = new JSONArray();
+        int totalBytes = 0;
+        for (BackupQueue.Task row : group) {
+            check();
+            Item f = row.file;
+            if (verify) checkSelection(f);
+            Fingerprint fp = fingerprint(f.uri);
+            if (fp.size > (4 << 20) || totalBytes + fp.size > (16 << 20)) return 0;
+            if (missing && (existing.contains(fp) || !seen.add(fp.hash))) continue;
+            totalBytes += (int)fp.size;
+            send.add(f);
+            hashes.add(fp);
+            manifest.put(new JSONObject().put("name", f.name).put("folders", new JSONArray(destination(f)))
+                .put("modified", f.modified / 1000).put("size", fp.size).put("sha256", fp.hash));
+        }
+        int fresh = 0;
+        if (!send.isEmpty()) {
+            byte[] head = manifest.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            if (head.length > 65536) return 0;
+            long before = android.os.SystemClock.elapsedRealtime();
+            final int length = totalBytes;
+            JSONObject receipt = client.send("/batch", 4 + head.length + length, stream -> {
+                DataOutputStream out = new DataOutputStream(stream);
+                out.writeInt(head.length);
+                out.write(head);
+                int sent = 0;
+                for (int i = 0; i < send.size(); i++) {
+                    check();
+                    try (DataInputStream in = new DataInputStream(open(send.get(i).uri))) {
+                        long left = hashes.get(i).size;
+                        while (left > 0) {
+                            check();
+                            int n = (int)Math.min(left, 256 * 1024);
+                            in.readFully(block, 0, n);
+                            out.write(block, 0, n);
+                            left -= n;
+                            sent += n;
+                            percent = (int)(100L * sent / length);
+                        }
+                        if (in.read() != -1) throw new IOException(Lang.t("文件已经变更，请重新选择"));
+                    }
+                }
+            });
+            JSONArray items = receipt.getJSONArray("items");
+            if (items.length() != send.size()) throw new IOException(Lang.t("摘要不一致"));
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject ack = items.getJSONObject(i);
+                if (!hashes.get(i).hash.equals(ack.getString("sha256")) ||
+                    !ack.getString("id").matches("[a-f0-9]{64}")) throw new IOException(Lang.t("摘要不一致"));
+                if (!ack.getBoolean("existing")) fresh++;
+            }
+            width = android.os.SystemClock.elapsedRealtime() - before > 8000 || receipt.optLong("commitMs") > 800
+                ? Math.max(2, width / 2) : Math.min(32, width + 4);
+        }
+        check();
+        queue.done(group);
+        for (BackupQueue.Task row : group) releaseGrant(row.file, folders);
+        if (existing != null) for (Fingerprint fp : hashes) existing.add(fp.size, fp.hash);
+        uploaded += fresh;
+        skipped += group.size() - fresh;
+        return group.size();
+    }
+
+    private void updateRate(int at) {
+        long ms = android.os.SystemClock.elapsedRealtime() - started;
+        if (at < 1 || ms < 1000) return;
+        long eta = Math.max(0, total - at) * ms / at / 1000;
+        rate = String.format(Locale.ROOT, "  ·  %.1f/s  ·  ~%d:%02d", at * 1000.0 / ms, eta / 60, eta % 60);
+    }
+
     private void drain(boolean folders, String only) throws Exception {
+        started = android.os.SystemClock.elapsedRealtime();
         total = queue.remaining(folders, only);
         long cursor = 0;
         int at = 0;
@@ -183,37 +335,51 @@ final class Backup {
             check();
             List<BackupQueue.Task> tasks = queue.next(folders, only, cursor);
             if (tasks.isEmpty()) break;
-            for (BackupQueue.Task row : tasks) {
+            int resumeBatchAt = 0;
+            for (int i = 0; i < tasks.size(); i++) {
+                BackupQueue.Task row = tasks.get(i);
+                updateRate(at);
                 check();
                 cursor = row.id;
                 Item f = row.file;
                 if (row.onlyMissing && existing == null) {
-                    status(Lang.t("正在复核云端记录…"));
+                    phase = Lang.t("正在复核云端记录…");
+                    status(phase);
                     existing = CloudIndex.read(client, this::check);
                 }
                 percent = -1;
                 position = ++at;
-                status(counter() + "   ·   " + f.name);
+                long tick = android.os.SystemClock.elapsedRealtime();
+                if (at == 1 || tick - lastWrite >= 500) {
+                    lastWrite = tick;
+                    status(counter() + "   ·   " + f.name);
+                }
                 try {
-                    List<String> dest = new ArrayList<>(
-                        Arrays.asList("手机备份", prefs.getString("device", "Android"))
-                    );
-                    dest.addAll(f.path);
-                    if (!folders && only == null) checkSelection(f);
-                    upload(f.uri, f.name, dest, f.modified / 1000, row.onlyMissing);
-                    queue.done(row.id);
-                    if (
-                        !folders &&
-                        !DocumentsContract.isTreeUri(f.uri) &&
-                        DocumentsContract.isDocumentUri(context, f.uri)
-                    ) {
+                    if (batches && i >= resumeBatchAt) {
                         try {
-                            resolver.releasePersistableUriPermission(
-                                f.uri,
-                                Intent.FLAG_GRANT_READ_URI_PERMISSION
-                            );
-                        } catch (SecurityException ignored) {}
+                            int n = sendSmall(tasks, i, folders, !folders && only == null);
+                            if (n > 0) {
+                                i += n - 1;
+                                at += n - 1;
+                                position = processed = at;
+                                percent = 100;
+                                cursor = tasks.get(i).id;
+                                continue;
+                            }
+                        } catch (Client.LoginExpired | InterruptedException e) {
+                            throw e;
+                        } catch (Exception e) {
+                            // begin() reconciles a lost receipt or a pre-existing partial upload.
+                            check();
+                            resumeBatchAt = i + width;
+                            width = Math.max(2, width / 2);
+                        }
                     }
+                    if (!folders && only == null) checkSelection(f);
+                    upload(f.uri, f.name, destination(f), f.modified / 1000, row.onlyMissing);
+                    queue.done(row.id);
+                    releaseGrant(f, folders);
+                    processed = at;
                 } catch (Client.LoginExpired | InterruptedException e) {
                     throw e;
                 } catch (Exception e) {

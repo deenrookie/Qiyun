@@ -29,6 +29,9 @@ public final class Main extends Ui {
     private TextView result, run;
     TextView queueSummary;
     HomeBar top;
+    TransferCard transfer;
+    TextView albumBackup;
+    int albumCount;
     private String last = "";
     private float pinch, pullStart, pullX;
     private boolean pullReady, pulling;
@@ -132,7 +135,7 @@ public final class Main extends Ui {
                 }
             }
             sync();
-            timer.postDelayed(this, 500);
+            timer.postDelayed(this, Backup.preparation == null ? 500 : 120);
         }
     };
 
@@ -247,6 +250,14 @@ public final class Main extends Ui {
     private long seenBackup = Backup.revision;
 
     void sync() {
+        if (transfer != null) transfer.update();
+        if (albumBackup != null) {
+            String label = Backup.preparation != null ? Lang.t("准备中")
+                : Backup.active.get() ? Lang.t("备份中")
+                : prefs.getBoolean("queuePaused", false) ? Lang.t("已暂停")
+                : Lang.t("备份") + " " + albumCount;
+            TransferCard.text(albumBackup, label);
+        }
         if (top == null) return;
         boolean busy = Backup.active.get(), dir = prefs.contains("dir");
         String log = pref("result");
@@ -272,7 +283,7 @@ public final class Main extends Ui {
         }
         if (result != null) {
             if (queueSummary != null) {
-                String q = new BackupSettings(this).queueLabel();
+                String q = busy ? Lang.t("备份中") : new BackupSettings(this).queueLabel();
                 if (!q.contentEquals(queueSummary.getText())) queueSummary.setText(q);
             }
             if (!busy) log = Lang.report(
@@ -284,7 +295,7 @@ public final class Main extends Ui {
             if (!result.getText().toString().equals(log)) result.setText(log);
             run.setEnabled(!busy);
             run.setAlpha(busy ? .55f : 1f);
-            run.setText(busy ? Lang.t("正在备份…") : dir ? Lang.t("立即备份") : Lang.t("选择备份文件夹"));
+            TransferCard.text(run, busy ? Lang.t("正在备份…") : dir ? Lang.t("立即备份") : Lang.t("选择备份文件夹"));
         }
     }
 
@@ -301,6 +312,8 @@ public final class Main extends Ui {
         result = null;
         queueSummary = null;
         top = null;
+        transfer = null;
+        albumBackup = null;
         last = "";
         root = new FrameLayout(this);
         root.setBackgroundColor(PAPER);
@@ -366,7 +379,10 @@ public final class Main extends Ui {
             frost();
             gallery.onScroll(y);
         });
+        transfer = new TransferCard(this);
+        transfer.update();
         setContentView(root);
+        if (Backup.active.get()) return;
         page.setAlpha(.65f);
         page.setTranslationY(dp(4));
         page.animate().alpha(1).translationY(0).setDuration(170).start();
@@ -607,7 +623,6 @@ public final class Main extends Ui {
         progress.setProgressDrawable(box(HAIR, 6, 0));
         TextView detail = label(usage, Lang.t("主磁盘空间"), 12, SECOND, false, 8);
         gallery.usage(used, progress, detail);
-        BackupSettings manager = new BackupSettings(this);
         LinearLayout local = card(b, 12);
         LinearLayout cloud = option(
             local,
@@ -628,6 +643,16 @@ public final class Main extends Ui {
         option(local, "Smartphone", Lang.t("释放手机空间"), Lang.t("核验云端原件后移入手机回收站"), v ->
             new SpaceCleanup(this).open()
         );
+        if (Backup.active.get()) {
+            // Let the storage summary and file controls draw before building the settings below.
+            b.postOnAnimation(() -> b.post(() -> {
+                if (b.isAttachedToWindow() && b.getParent() == page) vaultBackup(b);
+            }));
+        } else vaultBackup(b);
+    }
+
+    private void vaultBackup(LinearLayout b) {
+        BackupSettings manager = new BackupSettings(this);
         LinearLayout backup = card(b, 12);
         pad(backup, 15, 13, 15, 13);
         LinearLayout top = add(backup, row(), 25, 0);
@@ -682,7 +707,7 @@ public final class Main extends Ui {
         option(panel, "Server", Lang.t("家庭服务器"), pref("base"), v -> web());
         LinearLayout language = option(panel, "Globe", Lang.t("语言"), Lang.other(), null);
         fit(language, icon("ChevronRight", 16, DIM), 16, 16);
-        label(panel, Lang.t("栖云 4.2.3  ·  退出后将取消定期备份并释放目录授权。"), 13, SECOND, false, 12);
+        label(panel, Lang.t("栖云 4.2.4  ·  退出后将取消定期备份并释放目录授权。"), 13, SECOND, false, 12);
         Dialog d = sheet(panel);
         click(language, v -> {
             d.dismiss();
@@ -705,6 +730,8 @@ public final class Main extends Ui {
     }
 
     void login() {
+        transfer = null;
+        albumBackup = null;
         tab = 0;
         top = null;
         result = run = null;

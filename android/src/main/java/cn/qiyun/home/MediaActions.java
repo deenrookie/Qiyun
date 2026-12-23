@@ -121,17 +121,17 @@ final class MediaActions {
     }
 
     static Backup.Item backupItem(JSONObject file) {
+        return backupItem(DevicePhotos.uri(file), file.optString("name"), file.optString("relative", ""),
+            file.optLong("modified"));
+    }
+
+    static Backup.Item backupItem(Uri uri, String name, String relative, long modified) {
         List<String> folders = new ArrayList<>();
-        for (String part : file.optString("relative", "").split("/")) if (
+        for (String part : (relative == null ? "" : relative).split("/")) if (
             !part.isEmpty() && !part.equals(".") && !part.equals("..")
         ) folders.add(part);
         if (folders.isEmpty()) folders.add("Pictures");
-        return new Backup.Item(
-            DevicePhotos.uri(file),
-            file.optString("name"),
-            folders,
-            file.optLong("modified") * 1000
-        );
+        return new Backup.Item(uri, name, folders, modified * 1000);
     }
 
     void backup() {

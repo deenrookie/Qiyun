@@ -19,7 +19,7 @@ struct FilterMenu: View {
                         do { backup.verify(try await Library.jobs(hub.items.filter(\.local))) }
                         catch { hub.error = error.localizedDescription }
                     }
-                }.disabled(backup.checking || backup.running)
+                }.disabled(backup.checking || backup.running || backup.preparation != nil)
             } else {
                 Picker(L("类型", "Type"), selection: $hub.mode) {
                     Text(L("全部", "All")).tag("timeline")
@@ -60,14 +60,15 @@ struct Timeline: View {
     private var files: Bool { ["all", "trash", "search", "doc", "recent"].contains(query.mode) }
     private var visible: [Item] {
         guard hub.current == query else { return [] }
-        return local && hub.missing ? hub.items.filter { !backup.known($0) } : hub.items
+        return local && hub.missing ? hub.unbacked(backup) : hub.items
     }
 
     var body: some View {
         let rows = visible
+        let statusVisible = local && !hub.choosing && backup.showsStatus
         ScrollView {
             VStack(spacing: 12) {
-                if local { localBar(rows) }
+                if local { localBar() }
                 if local && !authorized { permission }
                 else if let error = hub.loadError {
                     ContentUnavailableView(error, systemImage: "wifi.exclamationmark")
@@ -89,12 +90,17 @@ struct Timeline: View {
                 if !local && !rows.isEmpty && hub.items.count < hub.total && hub.loadError == nil {
                     ProgressView().id(rows.count).onAppear { Task { await hub.fetch(query, more: true) } }
                 }
-            }.padding(.bottom, 105)
+            }.padding(.bottom, statusVisible ? 215 : 105)
         }.refreshable { await load() }
         .task(id: "\(query)-\(hub.refresh)") { await load() }
         .overlay(alignment: .bottom) {
             if hub.choosing { actions(rows.filter { hub.selected.contains($0.id) }) }
             else if !operation.isEmpty { Text(operation).padding().background(.regularMaterial, in: Capsule()).padding(.bottom, 88) }
+            else if statusVisible {
+                PhotoBackupStatus(backup: backup) { hub.panel = .queue }
+                    .padding(.bottom, 82)
+                    .transition(.opacity)
+            }
         }
         .fullScreenCover(item: $preview) { set in Viewer(rows: set.rows, index: set.index) }
         .sheet(item: $share) { Activity(urls: $0.urls) }
@@ -152,7 +158,7 @@ struct Timeline: View {
         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
     }
 
-    @ViewBuilder func localBar(_ rows: [Item]) -> some View {
+    @ViewBuilder func localBar() -> some View {
         if authorized {
             HStack {
                 Button { hub.panel = .albums } label: {
@@ -160,13 +166,26 @@ struct Timeline: View {
                     Image(systemName: "chevron.down")
                 }
                 Spacer()
-                if backup.checking {
+                if backup.preparation != nil || backup.running {
+                    Button { hub.panel = .queue } label: {
+                        HStack(spacing: 6) {
+                            if backup.preparation != nil { ProgressView().controlSize(.small) }
+                            else { Image(systemName: "icloud.and.arrow.up") }
+                            Text(backup.preparation != nil ? L("准备中", "Preparing") : L("备份中", "Backing up"))
+                        }.foregroundStyle(Color.pine)
+                    }.accessibilityLabel(L("查看备份队列", "View backup queue"))
+                } else if !backup.pending.isEmpty && (backup.book.paused || backup.failure != nil) {
+                    Button { hub.panel = .queue } label: {
+                        Label(L("查看队列", "View queue"), systemImage: "list.bullet")
+                    }
+                } else if backup.checking {
                     Button(L("停止核对", "Stop checking")) { backup.stopChecking() }
                 } else {
-                    let remaining = rows.filter { !backup.known($0) }
+                    let remaining = hub.current == query ? hub.unbacked(backup) : []
                     Button { perform(remaining, .backup) } label: {
                         Label(L("备份", "Back up") + " \(remaining.count)", systemImage: "icloud.and.arrow.up")
-                    }.disabled(remaining.isEmpty || !operation.isEmpty)
+                    }.disabled(remaining.isEmpty || !operation.isEmpty || hub.fetching)
+                        .accessibilityIdentifier("backUpLocalPhotos")
                 }
             }.font(.subheadline.weight(.medium)).padding(.horizontal, 16)
             if PHPhotoLibrary.authorizationStatus(for: .readWrite) == .limited {
@@ -179,7 +198,7 @@ struct Timeline: View {
     }
 
     func grid(_ rows: [Item]) -> some View {
-        let groups = Dictionary(grouping: rows) { Calendar.current.startOfDay(for: $0.date) }
+        let groups = local ? hub.photoDays(backup) : Library.groupByDay(rows)
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: columns), spacing: 4) {
             ForEach(groups.keys.sorted(by: >), id: \.self) { day in
                 let group = groups[day] ?? []
@@ -270,7 +289,7 @@ struct Timeline: View {
                 Group {
                     Button { perform(rows, local ? .backup : .share) } label: {
                         Image(systemName: local ? "icloud.and.arrow.up" : "square.and.arrow.up").bubble()
-                    }
+                    }.disabled(local && (backup.preparation != nil || backup.checking))
                     if !local && rows.allSatisfy(\.media) {
                         Button { perform(rows, .save) } label: { Image(systemName: "arrow.down.to.line").bubble() }
                     }
@@ -292,6 +311,12 @@ struct Timeline: View {
     }
     func perform(_ rows: [Item], _ action: MediaAction) {
         guard operation.isEmpty, !rows.isEmpty else { return }
+        if case .backup = action {
+            guard backup.preparation == nil, !backup.checking else { return }
+            backup.preparePhotos(rows)
+            if hub.choosing { hub.reset() }
+            return
+        }
         operation = L("处理中…", "Working…")
         Task {
             defer { operation = "" }

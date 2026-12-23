@@ -31,7 +31,32 @@ final class CloudIndex {
         return size < 0 || sizes.contains(size);
     }
 
+    private static CloudIndex compact(Client client, Check check) throws Exception {
+        CloudIndex index = new CloudIndex();
+        long cursor = 0;
+        while (true) {
+            check.check();
+            JSONObject page = client.call(new JSONObject().put("action", "backupIndex").put("cursor", cursor));
+            JSONArray rows = page.getJSONArray("items");
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject item = rows.getJSONObject(i);
+                String hash = item.getString("hash"), id = item.getString("id");
+                long size = item.getLong("size");
+                if (size < 0 || !hash.matches("[a-f0-9]{64}") || !id.matches("[a-f0-9]{64}"))
+                    throw new IOException(Lang.t("云端摘要不完整，请刷新"));
+                index.sizes.add(size);
+                index.contents.put(size + ":" + hash, id);
+            }
+            if (!page.getBoolean("more")) return index;
+            long next = page.getLong("cursor");
+            if (next <= cursor || rows.length() == 0)
+                throw new IOException(Lang.t("云端文件正在变化，请稍后刷新"));
+            cursor = next;
+        }
+    }
+
     static CloudIndex read(Client client, Check check) throws Exception {
+        if (client.supportsBatch()) return compact(client, check);
         for (int attempt = 0; attempt < 2; attempt++) {
             CloudIndex index = new CloudIndex();
             int skip = 0, expected = -1;

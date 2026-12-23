@@ -1,3 +1,4 @@
+mod batch;
 mod curation;
 mod derivative;
 mod editor;
@@ -297,13 +298,14 @@ fn api_sync(app: App, h: HeaderMap, v: Value) -> Result<Response> {
         | "favorite" | "discardSimilar" | "discard" | "publish" | "makeLink" | "unlink" => {
             studio::handle(&app, &mut c, u, &v)?
         }
+        "backupIndex" => batch::index_page(&c, u, &v)?,
         "me" => {
             let used: i64 = c.query_row(
                 "SELECT coalesce(sum(size),0) FROM files WHERE uid=? AND ready=1",
                 [u],
                 |r| r.get(0),
             )?;
-            json!({"profile":profile(),"media":derivative::capabilities(),"name":user.name,"admin":user.admin,"used":used,"free":fs2::available_space(&app.root)?,"total":fs2::total_space(&app.root)?})
+            json!({"batchV1":true,"profile":profile(),"media":derivative::capabilities(),"name":user.name,"admin":user.admin,"used":used,"free":fs2::available_space(&app.root)?,"total":fs2::total_space(&app.root)?})
         }
         "createUser" => {
             ensure!(user.admin, Client("仅管理员可以添加成员"));
@@ -373,6 +375,7 @@ fn api_sync(app: App, h: HeaderMap, v: Value) -> Result<Response> {
             | "prepareMedia"
             | "calendar"
             | "verifiedCopies"
+            | "backupIndex"
             | "pairStatus"
             | "pairPending"
             | "me"
@@ -504,6 +507,7 @@ async fn run_server() -> Result<()> {
     let mut c = state.db()?;
     c.execute_batch(include_str!("schema.sql"))?;
     native::recover(&state, &c)?;
+    batch::recover(&state)?;
     if mode.is_empty() && !c.has("SELECT 1 FROM config WHERE key='formats38'", [])? {
         let tx = c.transaction()?;
         let files = studio::items(
@@ -599,7 +603,9 @@ async fn run_server() -> Result<()> {
     if !router_mode() {
         vision::monitor(state.clone());
     }
+    batch::worker(state.clone());
     let app = Router::new()
+        .route("/batch", put(batch::upload))
         .route(
             "/",
             get(|| async { Html(include_str!("../web/index.html")) }),

@@ -20,6 +20,37 @@ final class ProtocolTests: XCTestCase {
         XCTAssertThrowsError(try Account.pairing("QY1|http://public.example.org|" + code))
         XCTAssertThrowsError(try Account.pairing("QY1|https://home.example.org|short"))
     }
+    @MainActor func testPhotoPreparationStartsImmediatelyAndCancels() async throws {
+        let base = try XCTUnwrap(URL(string: "http://127.0.0.1:19482"))
+        let cloud = Cloud(account: Account(base: base, name: UUID().uuidString, token: "test"))
+        let backup = Backup(cloud)
+        defer {
+            backup.disconnect()
+            try? FileManager.default.removeItem(at: backup.root)
+        }
+        let photos = (0..<9000).map {
+            Item(id: "mock-\($0)", name: "camera.jpg", kind: "image", size: 1, shot: 0,
+                 mine: true, hash: nil, star: false, local: true)
+        }
+        backup.preparePhotos(photos)
+        let meter = try XCTUnwrap(backup.preparation)
+        XCTAssertTrue(backup.showsStatus)
+        XCTAssertEqual(meter.total, 9000)
+        XCTAssertEqual(meter.read, 0)
+        backup.preparePhotos(photos)
+        XCTAssertTrue(meter === backup.preparation)
+        backup.cancelPreparation()
+        for _ in 0..<200 {
+            if backup.preparation == nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNil(backup.preparation)
+        XCTAssertNil(backup.failure)
+        XCTAssertTrue(backup.pending.isEmpty)
+        XCTAssertFalse(backup.running)
+        XCTAssertFalse(backup.showsStatus)
+    }
+
     func testQueueIsolation() throws {
         let base = try Account.address("10.0.0.1")
         let a = Account(base: base, name: "a", token: "test")
@@ -85,6 +116,16 @@ class CloudTests: XCTestCase {
         let trash = try await cloud.list(Query(mode: "trash"))
         XCTAssertEqual(trash.total, 1)
         try await cloud.change("restore", ["id": item.id])
+        XCTAssertEqual(capacity.batchV1, true)
+        let second = Pending(asset: nil, name: "第二张.jpg", modified: job.modified)
+        let batch = [job, second].map { SmallOriginal(job: $0, file: file, info: info) }
+        _ = try await cloud.uploadBatch(batch, in: URL.temporaryDirectory)
+        _ = try await cloud.uploadBatch(batch, in: URL.temporaryDirectory)
+        let after = try await cloud.list(Query())
+        XCTAssertEqual(after.total, 2)
+        let legacy = try await cloud.hashes(compact: false)
+        let compact = try await cloud.hashes(compact: true)
+        XCTAssertEqual(legacy, compact)
         try await cloud.change("logout")
     }
 

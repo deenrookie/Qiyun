@@ -45,6 +45,7 @@ final class BackupSettings {
     }
 
     String queueLabel() {
+        if (Backup.active.get()) return Lang.t("备份中");
         int n = queue.count();
         return prefs.getBoolean("queuePaused", false)
             ? Lang.t("已暂停 · ") + Lang.count(n, " 项")
@@ -279,6 +280,17 @@ final class BackupSettings {
             public void run() {
                 if (!dialog.isShowing()) return;
                 boolean busy = Backup.active.get(), paused = prefs.getBoolean("queuePaused", false);
+                BackupPlan plan = Backup.preparation;
+                if (plan != null) {
+                    state.setText(plan.title());
+                    live.setText(plan.counter());
+                    list.setText(Lang.t("可切换页面"));
+                    retry.setEnabled(false);
+                    clear.setEnabled(false);
+                    pause.setEnabled(!paused);
+                    state.postDelayed(this, 160);
+                    return;
+                }
                 int n = queue.count(), blocked = queue.count("paused=1");
                 state.setText(
                     (busy
@@ -290,7 +302,8 @@ final class BackupSettings {
                     Lang.count(n, " 项") +
                     (blocked > 0 ? "  ·  " + Lang.count(blocked, " 项需重试") : "")
                 );
-                live.setText(m.pref("result"));
+                Backup worker = Backup.current;
+                live.setText(busy && worker != null ? worker.counter() : m.pref("result"));
                 list.setText(queue.sample());
                 retry.setEnabled(!busy && (n > 0 || paused || prefs.getBoolean("scanPending", false)));
                 retry.setText(paused ? Lang.t("恢复备份") : Lang.t("立即重试"));

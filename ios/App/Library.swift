@@ -36,13 +36,18 @@ enum Library {
         return PHAsset.fetchAssets(with: options)
     }
 
-    static func list(_ album: String) async -> [Item] {
+    static func groupByDay(_ items: [Item]) -> [Date: [Item]] {
+        let calendar = Calendar.current
+        return Dictionary(grouping: items) { calendar.startOfDay(for: $0.date) }
+    }
+
+    static func list(_ album: String) async -> (rows: [Item], days: [Date: [Item]]) {
         let collection = album.isEmpty ? nil : PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [album], options: nil).firstObject
-        if !album.isEmpty && collection == nil { return [] }
+        if !album.isEmpty && collection == nil { return ([], [:]) }
         let rows = fetch(collection)
         var items: [Item] = []
         rows.enumerateObjects { photo, _, _ in items.append(item(photo)) }
-        return items
+        return (items, groupByDay(items))
     }
 
     static func albums() async -> [CollectionRow] {
@@ -65,18 +70,28 @@ enum Library {
         PHAssetResource.assetResources(for: asset).filter { [.photo, .video, .pairedVideo].contains($0.type) }
     }
 
-    static func jobs(_ items: [Item]) async throws -> [Pending] {
-        var result: [Pending] = []
-        for item in items {
-            try Task.checkCancellation()
-            let originals = resources(try asset(item.id))
-            guard !originals.isEmpty else { throw Problem(L("照片原件不可用", "Photo original unavailable")) }
-            for resource in originals {
-                result.append(Pending(asset: item.id, name: resource.originalFilename, modified: item.shot,
-                                      version: item.version, paired: resource.type == .pairedVideo))
+    static func jobs(_ items: [Item], progress: @MainActor (Int) -> Void = { _ in }) async throws -> [Pending] {
+        try await PhotoPlan.read(items, resolve: { page in
+            try autoreleasepool {
+                let assets = PHAsset.fetchAssets(withLocalIdentifiers: page.map(\.id), options: nil)
+                var photos: [String: PHAsset] = [:]
+                assets.enumerateObjects { photo, _, _ in photos[photo.localIdentifier] = photo }
+                var files: [Pending] = []
+                for item in page {
+                    try Task.checkCancellation()
+                    guard let photo = photos[item.id] else {
+                        throw Problem(L("原件不可用，请检查相册权限", "Original unavailable. Check Photos access."))
+                    }
+                    let originals = resources(photo)
+                    guard !originals.isEmpty else { throw Problem(L("照片原件不可用", "Photo original unavailable")) }
+                    for resource in originals {
+                        files.append(Pending(asset: item.id, name: resource.originalFilename, modified: item.shot,
+                                             version: item.version, paired: resource.type == .pairedVideo))
+                    }
+                }
+                return files
             }
-        }
-        return result
+        }, progress: progress)
     }
 
     static func digest(_ file: URL) async throws -> Fingerprint { try fingerprint(file) }

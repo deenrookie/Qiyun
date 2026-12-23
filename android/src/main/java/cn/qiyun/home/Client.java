@@ -46,6 +46,14 @@ final class Client {
 
     final String base;
     String token;
+    private Boolean batchSupport;
+
+    boolean supportsBatch() throws Exception {
+        if (batchSupport == null) {
+            batchSupport = call(new JSONObject().put("action", "me")).optBoolean("batchV1");
+        }
+        return batchSupport;
+    }
 
     Client(SharedPreferences p) throws Exception {
         base = p.getString("base", "");
@@ -75,6 +83,14 @@ final class Client {
     }
 
     JSONObject request(String path, byte[] data, int length) throws Exception {
+        return send(path, length, out -> out.write(data, 0, length));
+    }
+
+    interface Body {
+        void write(OutputStream out) throws Exception;
+    }
+
+    JSONObject send(String path, int length, Body body) throws Exception {
         boolean api = path.equals("/api");
         HttpURLConnection conn = (HttpURLConnection) new URL(base + path).openConnection();
         try {
@@ -88,7 +104,7 @@ final class Client {
             conn.setDoOutput(true);
             conn.setFixedLengthStreamingMode(length);
             try (OutputStream out = conn.getOutputStream()) {
-                out.write(data, 0, length);
+                body.write(out);
             }
             int code = conn.getResponseCode();
             if (code == 401) throw new LoginExpired();

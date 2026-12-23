@@ -43,6 +43,7 @@ public final class LocalFiles extends Ui {
     Uri tree;
     LinearLayout browser, intro, footer, bar;
     TextView title, where, all, total, send, empty, reviewLink;
+    ProgressBar transferLine;
     ImageView back, more;
     EditText query;
     ListView list;
@@ -304,6 +305,8 @@ public final class LocalFiles extends Ui {
         empty = overlay(stage, text("", 14, SECOND, false), F, W, C, 0, 0);
         empty.setGravity(C);
         pad(empty, 20, 10, 20, 10);
+        transferLine = add(body, TransferCard.progress(this), 6, 0);
+        transferLine.setVisibility(View.GONE);
         footer = add(body, row(), 88, 0);
         footer.setBackgroundColor(PANEL);
         pad(footer, 18, 9, 16, 13);
@@ -320,7 +323,9 @@ public final class LocalFiles extends Ui {
                 if (prefs.getBoolean("queuePaused", false) || (Backup.active.get() && !chosen.isEmpty()))
                     startActivity(BackupService.queueIntent(this));
                 else if (Backup.active.get()) {
-                    BackupService.pause(this);
+                    BackupPlan plan = Backup.preparation;
+                    if (plan != null) plan.cancel();
+                    else BackupService.pause(this);
                     transferFooter();
                 }
                 else if (chosen.isEmpty()) oneTap();
@@ -1335,20 +1340,29 @@ public final class LocalFiles extends Ui {
     private boolean transferFooter() {
         boolean active = Backup.active.get();
         boolean paused = prefs.getBoolean("queuePaused", false);
+        transferLine.setVisibility(active ? View.VISIBLE : View.GONE);
         if (!active && !paused) return false;
         showingTransfer = true;
         Backup worker = Backup.current;
-        if (chosen.isEmpty()) {
-            total.setText(paused ? Lang.t("已暂停") : worker == null
-                ? Lang.t("正在准备备份…") : Lang.t("备份中") + "  " + worker.counter());
-            reviewLink.setText(Lang.t("查看备份队列  ›"));
+        BackupPlan plan = Backup.preparation;
+        transferLine.setProgress(TransferCard.fraction(plan, worker));
+        if (plan != null && chosen.isEmpty()) {
+            TransferCard.text(total, plan.title());
+            TransferCard.text(reviewLink, plan.counter() + "   ·   " + Lang.t("可切换页面"));
+        } else if (chosen.isEmpty()) {
+            TransferCard.text(total, paused ? Lang.t("已暂停") : worker == null
+                ? Lang.t("正在准备备份…") : worker.position == 0 ? worker.counter()
+                : Lang.t("备份中") + "  " + worker.processed + " / " + worker.total);
+            TransferCard.text(reviewLink, !paused && worker != null && !worker.rate.isEmpty()
+                ? worker.rate.trim().replaceFirst("^·\\s*", "") : Lang.t("查看备份队列  ›"));
         } else {
             total.setText(Lang.t("已选 ") + Lang.count(chosen.size(), " 项"));
             reviewLink.setText(Lang.t("查看已选  ›"));
         }
         reviewLink.setTextColor(TEAL);
-        send.setText(paused || !chosen.isEmpty() ? Lang.t("备份队列") : Lang.t("暂停全部"));
-        send.setEnabled(true);
+        TransferCard.text(send, paused || !chosen.isEmpty() ? Lang.t("备份队列")
+            : plan != null ? Lang.t("取消") : Lang.t("暂停全部"));
+        send.setEnabled(plan == null || (!plan.cancelled && !plan.committed));
         send.setAlpha(1f);
         return true;
     }
@@ -1366,7 +1380,7 @@ public final class LocalFiles extends Ui {
                 if (!loading) compareCloud();
                 else refresh();
             }
-            total.postDelayed(this, 500);
+            total.postDelayed(this, Backup.preparation == null ? 500 : 120);
         }
     };
 
@@ -1383,10 +1397,10 @@ public final class LocalFiles extends Ui {
 
     void start(boolean onlyMissing) {
         if (loading || (onlyMissing ? pending : chosen.values()).isEmpty()) return;
-        List<Backup.Item> batch = new ArrayList<>();
-        for (Entry entry : onlyMissing ? pending : chosen.values()) batch.add(entry.item);
-        if (!BackupService.selected(this, batch, onlyMissing)) return;
+        BackupPlan plan = BackupPlan.entries(onlyMissing ? pending : chosen.values());
+        if (!BackupService.selected(this, plan, onlyMissing)) return;
         chosen.clear();
+        transferFooter();
         setResult(RESULT_OK);
         if (reviewing) {
             reviewing = false;
@@ -1394,7 +1408,7 @@ public final class LocalFiles extends Ui {
             query.setText("");
             display();
             reload();
-        } else refresh();
+        } else if (!onlyMissing) refresh();
     }
 
     @Override

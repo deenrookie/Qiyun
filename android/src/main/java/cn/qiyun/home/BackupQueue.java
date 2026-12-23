@@ -64,22 +64,30 @@ final class BackupQueue extends SQLiteOpenHelper {
     }
 
     void enqueue(String root, List<Backup.Item> items, boolean missing, String batch) {
+        enqueue(root, items, missing, batch, null);
+    }
+
+    void enqueue(String root, List<Backup.Item> items, boolean missing, String batch, BackupPlan plan) {
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransactionNonExclusive();
-        try {
+        try (SQLiteStatement stmt = db.compileStatement(
+            "INSERT OR REPLACE INTO queue(origin,uri,path,name,modified,missing,batch) VALUES(?,?,?,?,?,?,?)"
+        )) {
+            stmt.bindString(1, root);
+            stmt.bindLong(6, missing ? 1 : 0);
+            stmt.bindString(7, batch);
+            int i = 0;
             for (Backup.Item item : items) {
-                ContentValues row = new ContentValues();
-                row.put("origin", root);
-                row.put("uri", item.uri.toString());
-                row.put("path", new JSONArray(item.path).toString());
-                row.put("name", item.name);
-                row.put("modified", item.modified);
-                row.put("missing", missing ? 1 : 0);
-                row.put("batch", batch);
-                if (
-                    db.insertWithOnConflict("queue", null, row, SQLiteDatabase.CONFLICT_REPLACE) < 0
-                ) throw new SQLiteException(Lang.t("任务未保存"));
+                if (plan != null && i % BackupPlan.PAGE == 0) plan.check();
+                stmt.bindString(2, item.uri.toString());
+                stmt.bindString(3, new JSONArray(item.path).toString());
+                stmt.bindString(4, item.name);
+                stmt.bindLong(5, item.modified);
+                if (stmt.executeInsert() < 0) throw new SQLiteException(Lang.t("任务未保存"));
+                i++;
+                if (plan != null && (i % BackupPlan.PAGE == 0 || i == items.size())) plan.saved = i;
             }
+            if (plan != null) plan.commit();
             db.setTransactionSuccessful();
         } finally {
             db.endTransaction();
@@ -122,6 +130,17 @@ final class BackupQueue extends SQLiteOpenHelper {
             while (c.moveToNext()) rows.add(new Task(c));
         }
         return rows;
+    }
+
+    void done(List<Task> tasks) {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            for (Task task : tasks) done(task.id);
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
     }
 
     void done(long id) {

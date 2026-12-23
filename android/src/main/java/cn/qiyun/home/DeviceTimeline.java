@@ -162,6 +162,7 @@ final class DeviceTimeline {
                     gallery.local(result);
                     gallery.photos = result.items;
                     if (result.total > 0) {
+                        backupBar(result, bucket, name);
                         gallery.draw();
                         markers.scan(result.items);
                     } else {
@@ -182,6 +183,27 @@ final class DeviceTimeline {
                 });
             }
         });
+    }
+
+    private void backupBar(DevicePhotos index, String bucket, String name) {
+        LinearLayout row = m.put(m.page, m.row(), F, 46, 0, 15, 0);
+        String scope = name.isEmpty() ? label(bucket) : Lang.t("当前筛选结果");
+        m.flex(row, m.single(scope, 15, TEXT, true), F);
+        m.albumCount = index.total;
+        TextView button = m.albumBackup = m.fit(row, m.single("", 14, TEAL, true), W, 42);
+        button.setGravity(C);
+        button.setBackground(m.box(MIST, 21, 0));
+        m.pad(button, 16, 0, 16, 0);
+        m.click(button, v -> {
+            if (Backup.active.get() || m.prefs.getBoolean("queuePaused", false)) {
+                new BackupSettings(m).tasks();
+                return;
+            }
+            if (gallery.selection.active() || gallery.localIndex != index) return;
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            BackupService.selected(m, index.backupPlan(), true);
+        });
+        m.sync();
     }
 
     void select(String bucket, String name) {

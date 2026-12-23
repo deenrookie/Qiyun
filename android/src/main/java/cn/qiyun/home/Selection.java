@@ -50,7 +50,8 @@ final class Selection {
         m.pad(mark, 4, 4, 4, 4);
         mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         marks.put(f, mark);
-        paint(f, mark);
+        if (active()) paint(f, mark);
+        else mark.setVisibility(View.GONE);
         tile.setOnClickListener(v -> {
             if (active()) toggle(f);
             else g.preview(index);
@@ -67,7 +68,12 @@ final class Selection {
         View tile = (View) badge.getParent();
         tile.setSelected(on);
         tile.setContentDescription((on ? Lang.t("已选，") : "") + f.optString("name"));
-        badge.setVisibility(active() ? View.VISIBLE : View.GONE);
+        if (!active()) {
+            badge.setVisibility(View.GONE);
+            tile.setForeground(null);
+            return;
+        }
+        badge.setVisibility(View.VISIBLE);
         badge.setBackground(m.box(on ? TEAL : 0x7a07151c, 14, on ? 0 : 0xe0ffffff));
         badge.setColorFilter(on ? ON_COLOR : 0);
         badge.setImageAlpha(on ? 255 : 0);
@@ -113,6 +119,7 @@ final class Selection {
     void start() {
         ((View) m.dock.getParent()).setVisibility(View.INVISIBLE);
         tray = m.overlay(m.root, m.col(), F, W, Gravity.BOTTOM, 0, 10);
+        if (m.transfer != null) m.transfer.update();
         position();
         tray.setBackground(m.box(0xfcfffefa, 26, HAIR));
         tray.setElevation(m.dp(14));
@@ -216,6 +223,7 @@ final class Selection {
         actions = null;
         ((View) m.dock.getParent()).setVisibility(View.VISIBLE);
         m.pad(m.page, 0, 0, 0, 116);
+        if (m.transfer != null) m.transfer.update();
         for (Map.Entry<JSONObject, ImageView> entry : marks.entrySet()) paint(
             entry.getKey(),
             entry.getValue()
@@ -417,16 +425,15 @@ final class Selection {
     }
 
     void backup() {
-        List<Backup.Item> jobs = new ArrayList<>();
-        for (JSONObject f : picked) jobs.add(MediaActions.backupItem(f));
+        int count = picked.size();
         LinearLayout panel = m.col();
-        m.label(panel, Lang.t("备份 ") + Lang.count(jobs.size(), " 项到云端"), 20, TEXT, true, 0);
+        m.label(panel, Lang.t("备份 ") + Lang.count(count, " 项到云端"), 20, TEXT, true, 0);
         m.label(panel, Lang.t("保留手机目录，自动跳过云端已有的相同内容。"), 14, SECOND, false, 10);
         Dialog d = m.sheet(panel);
         m.add(
             panel,
             m.button(Lang.t("开始备份"), true, v -> {
-                if (!BackupService.selected(m, jobs, true)) return;
+                if (!BackupService.selected(m, BackupPlan.photos(picked), true)) return;
                 d.dismiss();
                 clear();
             }),

@@ -25,11 +25,13 @@ struct Vault: View {
                         Spacer()
                         Button(L("队列", "Queue")) { hub.panel = .queue }
                     }
-                    if backup.pending.isEmpty {
+                    if let meter = backup.preparation {
+                        PreparingPhotos(meter: meter, cancel: backup.cancelPreparation)
+                    } else if backup.pending.isEmpty {
                         Text(L("选择手机上的照片和视频", "Select photos and videos on your device")).font(.subheadline).foregroundStyle(.secondary)
                     } else {
                         Text(backup.pending.first?.name ?? "").lineLimit(1)
-                        ProgressView(value: backup.progress)
+                        ProgressView(value: backup.running ? backup.overallProgress : 0)
                         Text(backup.failure ?? "\(backup.pending.count)" + L(" 项待处理", " pending")).font(.caption)
                     }
                     Button {
@@ -67,12 +69,25 @@ struct QueuePanel: View {
     var body: some View {
         List {
             Section {
+                if let meter = backup.preparation {
+                    PreparingPhotos(meter: meter, cancel: backup.cancelPreparation)
+                }
                 if let failure = backup.failure { Text(failure).foregroundStyle(.red) }
                 if backup.checking {
                     Button(L("停止核对原件", "Stop verifying originals")) { backup.stopChecking() }
                 }
                 if !backup.pending.isEmpty {
-                    ProgressView(value: backup.progress)
+                    if backup.connecting {
+                        ProgressView(L("正在核对云端记录", "Checking cloud copies"))
+                    } else if backup.running {
+                        ProgressView(value: backup.overallProgress)
+                        if backup.progress > 0 && backup.progress < 1 {
+                            ProgressView(backup.pending.first?.name ?? "", value: backup.progress).font(.caption)
+                        }
+                        Text("\(backup.processed) / \(backup.processed + backup.pending.count)")
+                            .font(.caption.monospacedDigit())
+                    }
+                    if backup.running && !backup.rate.isEmpty { Text(backup.rate).font(.caption.monospacedDigit()) }
                     Button(backup.running ? L("暂停备份", "Pause") : L("继续备份", "Resume")) {
                         if backup.running { backup.pause() } else { backup.resume() }
                     }

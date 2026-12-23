@@ -9,7 +9,7 @@
 <p align="center">
   <a href="https://github.com/deenrookie/Qiyun/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/deenrookie/Qiyun?style=flat-square&color=287572&label=Qiyun"></a>
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-b96839?style=flat-square">
-  <a href="https://github.com/deenrookie/Qiyun/releases/download/v4.2.3/qiyun-android.apk"><img alt="Android 8+" src="https://img.shields.io/badge/Android-8.0%2B-287572?style=flat-square"></a>
+  <a href="https://github.com/deenrookie/Qiyun/releases/download/v4.2.4/qiyun-android.apk"><img alt="Android 8+" src="https://img.shields.io/badge/Android-8.0%2B-287572?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-34525b?style=flat-square"></a>
 </p>
 <p align="center">
@@ -41,11 +41,13 @@
 | Windows 10 / 11 | [x64 · ZIP](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-4.2.2-windows-x64.zip) | `Start.cmd` |
 | Linux / NAS | [x86_64 + ARM64 · tar.gz](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-4.2.2-linux.tar.gz) | `qiyun-amd64` / `qiyun-arm64` |
 | Linux / OpenWrt | [ARM64](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-4.2.2-router-arm64.tar.gz) · [x86_64](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-4.2.2-router-amd64.tar.gz) | `run-router` |
-| Android 8.0+ | [APK · 4.2.3](https://github.com/deenrookie/Qiyun/releases/download/v4.2.3/qiyun-android.apk) | 扫码或输入完整服务地址 |
+| Android 8.0+ | [APK · 4.2.4](https://github.com/deenrookie/Qiyun/releases/download/v4.2.4/qiyun-android.apk) | 扫码或输入完整服务地址 |
 | iPhone / iPad · iOS 17+ | [原生客户端预览版](ios/README.md#中文) · [自动构建](https://github.com/deenrookie/Qiyun/actions/workflows/ios.yml) | 真机需用 Xcode 签名，模拟器可用构建产物 |
 | iOS / macOS / 其他设备 | 浏览器 | 打开服务端显示的网址 |
 
-[Android SHA-256](https://github.com/deenrookie/Qiyun/releases/download/v4.2.3/SHA256SUMS.txt) · [安卓更新说明](https://github.com/deenrookie/Qiyun/releases/tag/v4.2.3) · [服务端校验和](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/SHA256SUMS.txt) · [服务端版本说明](https://github.com/deenrookie/Qiyun/releases/tag/v4.2.2)
+[Android SHA-256](https://github.com/deenrookie/Qiyun/releases/download/v4.2.4/SHA256SUMS.txt) · [安卓更新说明](https://github.com/deenrookie/Qiyun/releases/tag/v4.2.4) · [服务端校验和](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/SHA256SUMS.txt) · [服务端版本说明](https://github.com/deenrookie/Qiyun/releases/tag/v4.2.2)
+
+**Android 4.2.4** 支持从「时光」一键备份整个本地相册或筛选结果。准备时可取消，上传时可继续浏览，也可通过进度卡暂停。建议等当前传输结束再更新。[查看 9,000 张照片实测](docs/安卓大批量备份测试.md)
 
 ### 在 Windows 上启动
 

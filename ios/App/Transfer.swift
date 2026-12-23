@@ -77,17 +77,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
-struct Pending: Identifiable, Codable {
-    var id = UUID()
-    let asset: String?
-    let name: String
-    let modified: Int64
-    var version: Int64 = 0
-    var paired = false
-    var folders: [String] { ["iOS", asset == nil ? "Files" : "Photos"] }
-    func file(in dir: URL) -> URL { dir.appendingPathComponent(id.uuidString) }
-}
-
 extension Cloud {
     struct Start: Decodable { let id: String; let offset: Int64; let done: Bool }
     func begin(_ item: Pending, _ info: Fingerprint) async throws -> Start {
@@ -126,7 +115,14 @@ extension Cloud {
         guard receipt.sha256 == info.hash else { throw Problem(L("原件校验失败", "Checksum mismatch")) }
     }
 
-    func hashes() async throws -> Set<String> {
+    func hashes(compact: Bool? = nil) async throws -> Set<String> {
+        let useCompact: Bool
+        if let compact { useCompact = compact }
+        else {
+            let profile: Capacity = try await call("me")
+            useCompact = profile.batchV1 == true
+        }
+        if useCompact { return try await compactHashes() }
         var result = Set<String>()
         var offset = 0
         var total: Int?
@@ -146,13 +142,6 @@ extension Cloud {
     }
 }
 
-struct ReceiptBook: Codable {
-    var pending: [Pending] = []
-    var uploaded: [String: String] = [:]
-    var paused = false
-    static func key(_ item: Pending) -> String { "\(item.asset ?? "")|\(item.version)|\(item.paired)" }
-}
-
 @MainActor private final class ExecutionWindow {
     private var identifier = UIBackgroundTaskIdentifier.invalid
     init() {
@@ -169,13 +158,37 @@ struct ReceiptBook: Codable {
     }
 }
 
+@MainActor final class PhotoPreparation: ObservableObject {
+    let total: Int
+    @Published var read = 0
+    @Published var cancelling = false
+    init(total: Int) { self.total = total }
+}
+
 @MainActor final class Backup: ObservableObject {
     let cloud: Cloud
     let root: URL
-    @Published private(set) var book: ReceiptBook
+    @Published private(set) var book: ReceiptBook {
+        didSet { revision &+= 1 }
+    }
+    private(set) var revision = 0
+    @Published private(set) var preparation: PhotoPreparation?
+    @Published private(set) var connecting = false
+    @Published private(set) var finishedCount = 0
+    private var preparingTask: Task<Void, Never>?
+    private var hideResult: Task<Void, Never>?
+    private(set) var firstCompleted = 0
+    var showsStatus: Bool {
+        preparation != nil || running || !pending.isEmpty || failure != nil || finishedCount > 0
+    }
+    var processed: Int { completed - firstCompleted }
+    var overallProgress: Double {
+        Double(processed) / Double(max(1, processed + pending.count))
+    }
     @Published var progress = 0.0
     @Published var failure: String?
     @Published var completed = 0
+    @Published var rate = ""
     @Published var running = false
     @Published var checking = false
     private var runner: Task<Void, Never>?
@@ -209,15 +222,68 @@ struct ReceiptBook: Codable {
         return book.uploaded[prefix + "false"] != nil && (!item.live || book.uploaded[prefix + "true"] != nil)
     }
 
-    func enqueue(_ items: [Pending]) {
-        guard active else { return }
-        scan?.cancel()
-        var keys = Set(pending.map(ReceiptBook.key))
-        for item in items {
-            if item.asset == nil || keys.insert(ReceiptBook.key(item)).inserted { book.pending.append(item) }
+    // The queue may have changed while the snapshot was being encoded.
+    // Never publish stale receipts or remove an item added by another task.
+    private func publish(_ next: ReceiptBook, replacing version: Int) async throws -> Bool {
+        let staged = try await next.stage(in: root)
+        defer { try? FileManager.default.removeItem(at: staged) }
+        try Task.checkCancellation()
+        guard active else { throw CancellationError() }
+        guard version == revision else { return false }
+        guard rename(staged.path, ledger.path) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
-        do { try save() } catch { failure = error.localizedDescription; return }
-        resume()
+        book = next
+        return true
+    }
+
+    func enqueue(_ items: [Pending]) async throws {
+        guard active else { throw CancellationError() }
+        scan?.cancel()
+        while true {
+            let version = revision
+            let next = try await book.adding(items)
+            if try await publish(next, replacing: version) { break }
+        }
+        if !book.paused { resume() }
+    }
+
+    func preparePhotos(_ rows: [Item]) {
+        guard active, !rows.isEmpty, preparation == nil, !checking else { return }
+        let meter = PhotoPreparation(total: rows.count)
+        hideResult?.cancel()
+        finishedCount = 0
+        failure = nil
+        preparation = meter
+        preparingTask = Task {
+            let window = ExecutionWindow()
+            defer {
+                window.end()
+                preparation = nil
+                preparingTask = nil
+            }
+            do {
+                let jobs = try await Library.jobs(rows) { count in meter.read = count }
+                try Task.checkCancellation()
+                try await enqueue(jobs)
+            } catch {
+                if !Task.isCancelled && active { failure = error.localizedDescription }
+            }
+        }
+    }
+
+    func cancelPreparation() {
+        preparation?.cancelling = true
+        preparingTask?.cancel()
+    }
+
+    private func showCompletion() {
+        guard processed > 0, pending.isEmpty, preparation == nil else { return }
+        finishedCount = processed
+        hideResult = Task {
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            finishedCount = 0
+        }
     }
 
     func stage(_ urls: [URL]) async {
@@ -225,13 +291,13 @@ struct ReceiptBook: Codable {
             do {
                 let job = try await Library.copy(url, into: root)
                 guard active else { try? FileManager.default.removeItem(at: job.file(in: root)); return }
-                enqueue([job])
+                try await enqueue([job])
             } catch { failure = error.localizedDescription }
         }
     }
 
     func verify(_ items: [Pending]) {
-        guard !checking, active, !running else { return }
+        guard !checking, active, !running, preparation == nil else { return }
         failure = nil
         checking = true
         scan = Task {
@@ -260,14 +326,24 @@ struct ReceiptBook: Codable {
 
     func disconnect() {
         active = false
+        preparingTask?.cancel()
+        hideResult?.cancel()
         runner?.cancel()
         scan?.cancel()
     }
 
     func resume(automatic: Bool = false) {
         guard active, !running, !pending.isEmpty, !(automatic && book.paused) else { return }
-        book.paused = false
-        do { try save() } catch { failure = error.localizedDescription; return }
+        if book.paused {
+            book.paused = false
+            do { try save() } catch { book.paused = true; failure = error.localizedDescription; return }
+        }
+        hideResult?.cancel()
+        finishedCount = 0
+        firstCompleted = completed
+        connecting = true
+        progress = 0
+        rate = ""
         running = true
         failure = nil
         runner = Task {
@@ -275,31 +351,97 @@ struct ReceiptBook: Codable {
             defer {
                 allowance.end()
                 running = false
+                connecting = false
                 runner = nil
+                if active && !Task.isCancelled && failure == nil { showCompletion() }
             }
             do {
                 while !(await UploadPipe.shared.session.allTasks).isEmpty {
                     try await Task.sleep(for: .milliseconds(500))
                 }
-                var hashes = (try? await cloud.hashes()) ?? []
+                let profile: Capacity = try await cloud.call("me")
+                let batches = profile.batchV1 == true
+                var legacyRemaining = 0
+                var hashes = (try? await cloud.hashes(compact: batches)) ?? []
                 hashes = hashes.filter { $0.isKey }
-                while let item = pending.first {
+                try Task.checkCancellation()
+                connecting = false
+                let started = ProcessInfo.processInfo.systemUptime
+                let initial = completed
+                rate = ""
+                var width = 16
+                while !pending.isEmpty {
                     try Task.checkCancellation()
+                    var group: [SmallOriginal] = []
+                    var bytes: Int64 = 0
+                    let candidates = Array(pending.prefix(batches && legacyRemaining == 0 ? width : 1))
                     progress = 0
-                    let url = item.file(in: root)
-                    if item.asset != nil { try await Library.export(item, to: url) }
-                    let info = try await Library.digest(url)
-                    try Task.checkCancellation()
-                    if item.asset == nil || !hashes.contains(info.hash) {
-                        try await cloud.upload(item, file: url, info: info) { self.progress = $0 }
-                        hashes.insert(info.hash)
+                    for item in candidates {
+                        try Task.checkCancellation()
+                        if !group.isEmpty && !SmallOriginal.eligible(item) { break }
+                        let url = item.file(in: root)
+                        do {
+                            if item.asset != nil { try await Library.export(item, to: url) }
+                            let info = try await Library.digest(url)
+                            if !group.isEmpty && (info.size > 4194304 || info.size + bytes > 16777216) {
+                                if item.asset != nil { try? FileManager.default.removeItem(at: url) }
+                                break
+                            }
+                            group.append(SmallOriginal(job: item, file: url, info: info))
+                            bytes += info.size
+                            if !SmallOriginal.eligible(item) || info.size > 4194304 { break }
+                        } catch {
+                            if group.isEmpty || Task.isCancelled { throw error }
+                            break
+                        }
                     }
                     try Task.checkCancellation()
-                    if item.asset != nil { book.uploaded[ReceiptBook.key(item)] = info.hash }
-                    book.pending.removeFirst()
-                    try save()
-                    try? FileManager.default.removeItem(at: url)
-                    completed += 1
+                    var seen = Set<String>()
+                    let send = group.filter {
+                        let first = seen.insert($0.info.hash).inserted
+                        return $0.job.asset == nil || (first && !hashes.contains($0.info.hash))
+                    }
+                    if send.count > 1 {
+                        let before = ProcessInfo.processInfo.systemUptime
+                        do {
+                            let ms = try await cloud.uploadBatch(send, in: root)
+                            width = ms > 800 || ProcessInfo.processInfo.systemUptime - before > 8
+                                ? max(2, width / 2) : min(32, width + 4)
+                        } catch {
+                            try Task.checkCancellation()
+                            // Reconcile through begin() if a legacy partial exists or the ACK was lost.
+                            legacyRemaining = group.count
+                            width = max(2, width / 2)
+                            continue
+                        }
+                    } else if let entry = send.first {
+                        try await cloud.upload(entry.job, file: entry.file, info: entry.info) { self.progress = $0 }
+                    }
+                    try Task.checkCancellation()
+                    while true {
+                        guard active, pending.prefix(group.count).map(\.id) == group.map({ $0.job.id })
+                        else { throw Problem.invalid }
+                        let version = revision
+                        var next = book
+                        for entry in group where entry.job.asset != nil {
+                            next.uploaded[ReceiptBook.key(entry.job)] = entry.info.hash
+                        }
+                        next.pending.removeFirst(group.count)
+                        if try await publish(next, replacing: version) { break }
+                    }
+                    for entry in group {
+                        hashes.insert(entry.info.hash)
+                        try? FileManager.default.removeItem(at: entry.file)
+                    }
+                    legacyRemaining = max(0, legacyRemaining - group.count)
+                    completed += group.count
+                    progress = 1
+                    let elapsed = ProcessInfo.processInfo.systemUptime - started
+                    if elapsed >= 1 {
+                        let speed = Double(completed - initial) / elapsed
+                        let eta = Int(Double(pending.count) / speed)
+                        rate = String(format: "%.1f/s  ·  ~%d:%02d", speed, eta / 60, eta % 60)
+                    }
                 }
             } catch { if !Task.isCancelled { failure = error.localizedDescription } }
         }

@@ -19,9 +19,14 @@ CREATE TABLE IF NOT EXISTS files(
  trash INTEGER DEFAULT 0, ready INTEGER DEFAULT 1, source TEXT, expected TEXT, hash TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS names ON files(uid,parent,name) WHERE trash=0 AND ready<>2;
+CREATE TABLE IF NOT EXISTS batch_index(file TEXT PRIMARY KEY REFERENCES files ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS fs_commits(id TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS missing(file TEXT PRIMARY KEY REFERENCES files ON DELETE CASCADE, path TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS backup ON files(uid,source);
+-- SQLite implicitly orders equal index keys by rowid. This makes each backup
+-- index page a range scan without sorting an entire user's library.
+CREATE INDEX IF NOT EXISTS backup_page ON files(uid)
+ WHERE ready=1 AND trash=0 AND kind NOT IN ('folder','sealed');
 CREATE TABLE IF NOT EXISTS garbage(id TEXT PRIMARY KEY);
 
 CREATE TABLE IF NOT EXISTS albums(id TEXT PRIMARY KEY, owner INTEGER REFERENCES users, title TEXT COLLATE NOCASE, UNIQUE(owner,title));

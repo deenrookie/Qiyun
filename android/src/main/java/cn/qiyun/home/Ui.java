@@ -314,7 +314,10 @@ abstract class Ui extends Activity {
                 last = 0;
             }
             long tick = SystemClock.uptimeMillis();
-            if (tick - last >= 30 && source.isLaidOut()) {
+            // Both floating controls otherwise redraw the entire ScrollView in
+            // software during each scroll. Freeze the tint during bulk work.
+            boolean bulk = !media && Backup.active.get();
+            if (!bulk && tick - last >= 30 && source.isLaidOut()) {
                 last = tick;
                 getLocationInWindow(a);
                 source.getLocationInWindow(b);
@@ -331,8 +334,8 @@ abstract class Ui extends Activity {
             rect.set(0, 0, w, h);
             brush.setStyle(Paint.Style.FILL);
             brush.setColor(LIGHT);
-            c.drawBitmap(sample, null, rect, brush);
-            brush.setColor(media ? 0xd01b3134 : 0xe6fffcf5);
+            if (!bulk) c.drawBitmap(sample, null, rect, brush);
+            brush.setColor(media ? 0xd01b3134 : bulk ? 0xfafffcf5 : 0xe6fffcf5);
             c.drawRoundRect(rect, h / 2f, h / 2f, brush);
             rect.inset(.5f, .5f);
             brush.setStyle(Paint.Style.STROKE);

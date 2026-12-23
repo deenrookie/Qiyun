@@ -45,10 +45,10 @@ public final class BackupService extends Service {
 
     private static final class Request {
         final int id = ++sequence;
-        final List<Backup.Item> items;
+        final BackupPlan items;
         final boolean missing, scan;
 
-        Request(List<Backup.Item> items, boolean missing, boolean scan) {
+        Request(BackupPlan items, boolean missing, boolean scan) {
             this.items = items;
             this.missing = missing;
             this.scan = scan;
@@ -56,8 +56,11 @@ public final class BackupService extends Service {
     }
 
     static boolean selected(Ui screen, List<Backup.Item> items, boolean onlyMissing) {
-        if (items.isEmpty()) return false;
-        return start(screen, new Request(new ArrayList<>(items), onlyMissing, false));
+        return selected(screen, BackupPlan.items(items), onlyMissing);
+    }
+
+    static boolean selected(Ui screen, BackupPlan plan, boolean onlyMissing) {
+        return plan.count > 0 && start(screen, new Request(plan, onlyMissing, false));
     }
 
     static boolean runQueue(Ui screen, boolean scan) {
@@ -75,6 +78,7 @@ public final class BackupService extends Service {
             return false;
         }
         waiting = req;
+        Backup.preparation = req.items;
         try {
             Intent intent = new Intent(screen, BackupService.class).putExtra("id", req.id);
             if (screen.startForegroundService(intent) == null) throw new IllegalStateException();
@@ -84,7 +88,8 @@ public final class BackupService extends Service {
             screen.msg(Lang.t("无法启动后台备份，请保持应用打开并重试"));
             return false;
         }
-        screen.msg(Lang.t("备份已开始，可切换页面或应用"));
+        if (screen instanceof Main) ((Main)screen).sync();
+        if (req.items == null) screen.msg(Lang.t("备份已开始，可切换页面或应用"));
         // A denied notification permission must never cancel the transfer.
         if (Build.VERSION.SDK_INT >= 33 &&
             screen.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
@@ -111,6 +116,8 @@ public final class BackupService extends Service {
     }
 
     private String progress() {
+        BackupPlan plan = Backup.preparation;
+        if (plan != null) return plan.title() + "  " + plan.counter();
         Backup task = Backup.current;
         if (task == null) return Lang.t("正在保存备份任务…");
         if (task.stopped) return Lang.t("正在停止…");
@@ -123,6 +130,12 @@ public final class BackupService extends Service {
         int n = task == null ? 0 : task.total;
         int i = task == null ? 0 : task.position;
         int pct = task == null ? 0 : task.percent;
+        BackupPlan plan = Backup.preparation;
+        if (plan != null) {
+            n = plan.count * 2;
+            i = plan.prepared + plan.saved + 1;
+            pct = 0;
+        }
         Intent pause = new Intent(this, BackupService.class).setAction("pause").putExtra("id", running.id);
         return new Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.i_cloudupload)
@@ -169,7 +182,10 @@ public final class BackupService extends Service {
             cpu.setReferenceCounted(false);
             keepAwake();
             main.postDelayed(update, 600);
-            new Thread(() -> transfer(req), "qiyun-manual-backup").start();
+            new Thread(() -> {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DEFAULT + 3);
+                transfer(req);
+            }, "qiyun-manual-backup").start();
         } catch (RuntimeException e) {
             String error = Lang.t("无法启动后台备份，请保持应用打开并重试");
             Client.prefs(this).edit().putString("result", error).apply();

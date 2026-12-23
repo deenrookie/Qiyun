@@ -162,7 +162,7 @@ fn list(c: &Connection, u: i64, v: &Value) -> Result<Value> {
     };
     let skip = v["skip"].as_i64().unwrap_or(0).max(0);
     let sql = format!(
-        "SELECT f.id,f.name,parent,kind,size,created,CASE WHEN uid=?1 THEN starred ELSE 0 END,shared,trash,hash,uid=?1,u.name,count(*) OVER(),d.meta,coalesce(d.shot,created),CASE WHEN uid=?1 THEN d.note END,CASE WHEN f.uid=?1 AND f.kind='image' AND lower(substr(f.name,-4)) IN ('.jpg','heic','heif','jpeg') THEN (SELECT pair.id FROM files pair WHERE pair.uid=?1 AND pair.parent=f.parent AND pair.name=substr(f.name,1,length(f.name)-CASE lower(substr(f.name,-4)) WHEN '.jpg' THEN 4 ELSE 5 END)||'.mov' AND pair.kind='video' AND pair.ready=1 AND pair.trash=0 LIMIT 1) END FROM files f JOIN users u ON u.id=f.uid LEFT JOIN details d ON d.file=f.id WHERE ready=1 AND {filter} {period} AND (?4='' OR instr(lower(f.name || ' ' || coalesce(d.meta,'') || ' ' || CASE WHEN uid=?1 THEN coalesce(d.note,'') ELSE '' END || ' ' || date(coalesce(d.shot,created),'unixepoch','localtime')),lower(?4))>0) ORDER BY {} LIMIT {limit} OFFSET ?5",
+        "SELECT f.id,f.name,parent,kind,size,created,CASE WHEN uid=?1 THEN starred ELSE 0 END,shared,trash,hash,uid=?1,u.name,count(*) OVER(),d.meta,coalesce(d.shot,created),CASE WHEN uid=?1 THEN d.note END,CASE WHEN f.uid=?1 AND f.kind='image' AND lower(substr(f.name,-4)) IN ('.jpg','heic','heif','jpeg') THEN (SELECT pair.id FROM files pair WHERE pair.uid=?1 AND pair.parent=f.parent AND pair.name=substr(f.name,1,length(f.name)-CASE lower(substr(f.name,-4)) WHEN '.jpg' THEN 4 ELSE 5 END)||'.mov' AND pair.kind='video' AND pair.ready=1 AND pair.ready<>2 AND pair.trash=0 LIMIT 1) END FROM files f JOIN users u ON u.id=f.uid LEFT JOIN details d ON d.file=f.id WHERE ready=1 AND {filter} {period} AND (?4='' OR instr(lower(f.name || ' ' || coalesce(d.meta,'') || ' ' || CASE WHEN uid=?1 THEN coalesce(d.note,'') ELSE '' END || ' ' || date(coalesce(d.shot,created),'unixepoch','localtime')),lower(?4))>0) ORDER BY {} LIMIT {limit} OFFSET ?5",
         if matches!(mode, "semantic" | "story") {
             "(SELECT position FROM ranked WHERE id=f.id)"
         } else {
@@ -224,7 +224,7 @@ fn offset(app: &App, c: &Connection, id: &str) -> Result<u64> {
         Err(e) => Err(e.into()),
     }
 }
-fn begin(app: &App, c: &Connection, u: i64, v: &Value) -> Result<Value> {
+pub(crate) fn begin(app: &App, c: &Connection, u: i64, v: &Value) -> Result<Value> {
     let name = strval(v, "name");
     valid(name)?;
     let size = v["size"]
@@ -258,8 +258,10 @@ fn begin(app: &App, c: &Connection, u: i64, v: &Value) -> Result<Value> {
         for part in parts {
             parent = mkdir(app, c, u, &parent, part.as_str().unwrap_or_default(), true)?;
         }
+        // Include the exact predicate of the partial names index. Otherwise SQLite
+        // scans every file belonging to this user for each incoming original.
         if v["sealed"]!=true && let Some(existing)=c.query_row(
-            "SELECT id FROM files WHERE uid=? AND parent=? AND name=? AND size=? AND hash=? AND trash=0 AND ready=1 AND kind<>'sealed'",
+            "SELECT id FROM files WHERE uid=? AND parent=? AND name=? AND size=? AND hash=? AND trash=0 AND ready<>2 AND ready=1 AND kind<>'sealed'",
             params![u,parent,name,size,expected],|r|r.get::<_,String>(0)).optional()?{
             ensure!(checksum(fs::File::open(app.blob(c,&existing)?)?)?==expected,Client("云端文件已改变，请先重新扫描"));
             return Ok(json!({"id":existing,"offset":size,"done":true}));

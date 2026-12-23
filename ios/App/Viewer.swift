@@ -10,7 +10,8 @@ extension Hub {
         guard let first = rows.first else { return nil }
         switch action {
         case .backup:
-            backup.enqueue(try await Library.jobs(rows))
+            let files = try await Library.jobs(rows)
+            try await backup.enqueue(files)
         case .restore:
             try await cloud.change("restore", ["id": first.id]); reload()
         case .save:

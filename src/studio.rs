@@ -22,7 +22,7 @@ fn coords(e: &Exif, tag: Tag, side: Tag) -> Option<f64> {
     };
     val.is_finite().then_some(val * sign)
 }
-fn meta(path: &std::path::Path) -> Value {
+pub(crate) fn meta(path: &std::path::Path) -> Value {
     // Omit the marker so a later full deployment can complete the index.
     let mut m = if router_mode() {
         json!({})
@@ -93,14 +93,17 @@ fn meta(path: &std::path::Path) -> Value {
 }
 pub fn index(app: &App, c: &Connection, id: &str) -> Result<()> {
     let m = meta(&app.blob(c, id)?);
-    let date = strval(&m, "time").to_owned();
+    save_meta(c, id, &m)
+}
+pub(crate) fn save_meta(c: &Connection, id: &str, m: &Value) -> Result<()> {
+    let date = strval(m, "time").to_owned();
     c.execute("INSERT INTO details(file,meta,shot) SELECT id,?1,unixepoch(?2,'utc') FROM files WHERE id=?3 ON CONFLICT(file) DO UPDATE SET meta=excluded.meta,shot=coalesce(excluded.shot,details.shot)",params![m.to_string(),date,id])?;
     Ok(())
 }
 pub fn backfill(app: App) -> Result<()> {
     let c = app.db()?;
     loop {
-        let ids=c.prepare("SELECT id FROM files WHERE ready=1 AND trash=0 AND kind='image' AND id NOT IN (SELECT file FROM details WHERE meta<>'' AND json_extract(nullif(meta,''),'$.motion') IS NOT NULL) LIMIT 20")?.query_map([],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let ids=c.prepare("SELECT id FROM files WHERE ready=1 AND trash=0 AND kind='image' AND id NOT IN (SELECT file FROM batch_index) AND id NOT IN (SELECT file FROM details WHERE meta<>'' AND json_extract(nullif(meta,''),'$.motion') IS NOT NULL) LIMIT 20")?.query_map([],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
         if ids.is_empty() {
             break;
         }

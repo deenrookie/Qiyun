@@ -212,6 +212,8 @@ function group(arr, key) {
   }
   return [...map];
 }
+let transferStart = 0,
+  transferBaseline = 0;
 function syncStatus() {
   const rest = tasks.filter((t) => !t.done);
   const err = rest.some((t) => t.err);
@@ -221,7 +223,22 @@ function syncStatus() {
   el.hidden = !running;
   if (running) {
     const t = rest.find((t) => !t.err);
-    if (t)
+    const done = tasks.length - rest.length - transferBaseline;
+    const seconds = (performance.now() - transferStart) / 1000;
+    if (t && tasks.length - transferBaseline > 1 && me?.batchV1) {
+      const speed = done / seconds;
+      const eta = Math.ceil(rest.length / speed);
+      const rate =
+        seconds >= 1 && done > 0
+          ? " · " +
+            speed.toFixed(1) +
+            "/s · ~" +
+            Math.floor(eta / 60) +
+            ":" +
+            String(eta % 60).padStart(2, "0")
+          : "";
+      el.innerHTML = `<button data-act="queue">${icon("CloudUpload")}<span class="ellipsis grow">${esc(t.name)}</span>${done}/${tasks.length - transferBaseline}${rate}</button><progress max="${tasks.length - transferBaseline}" value="${done + t.pos / Math.max(t.size, 1)}"></progress>`;
+    } else if (t)
       el.innerHTML = `<button data-act="queue">${icon("CloudUpload")}<span class="ellipsis grow">${esc(t.name)}</span>${Math.floor((100 * t.pos) / Math.max(1, t.size))}%</button><progress max="${t.size || 1}" value="${t.pos}"></progress>`;
   }
 }
@@ -2860,11 +2877,15 @@ function drawTasks() {
   if (!dialog.open || dialog.dataset.panel !== "tasks") return;
   $("#jobs").innerHTML =
     tasks
+      .map((task, index) => ({ task, index }))
+      .filter(({ task }) => !task.done || tasks.length <= 100)
+      .slice(0, 100)
       .map(
-        (t, i) =>
+        ({ task: t, index: i }) =>
           `<div class="split"><span class="grow ellipsis">${esc(t.name)}</span><small>${t.done ? qText("已完成") : t.err ? qText("未完成") : Math.floor((t.pos / Math.max(1, t.size)) * 100) + "%"}</small></div><progress max="${t.size || 1}" value="${t.done ? t.size || 1 : t.pos}"></progress>${t.err ? `<p class="danger">${esc(t.err)}</p><button data-act="retry" data-id="${i}">${qText("重试")}</button><button data-act="drop" data-id="${i}">${qText("取消上传")}</button>` : ""}`,
       )
-      .join("") || `<p>${qText("当前没有传输任务")}</p>`;
+      .join("") ||
+    `<p>${qText(tasks.length ? "已完成" : "当前没有传输任务")}</p>`;
 }
 async function queue() {
   modal(
@@ -2883,13 +2904,131 @@ async function queue() {
       )
       .join("");
 }
+
+const smallLimit = 4 * 1024 * 1024;
+let batchWidth = 16;
+function smallGroup(start) {
+  if (me?.batchV1 !== true) return [];
+  const group = [];
+  let size = 0;
+  for (let i = start; i < tasks.length && group.length < batchWidth; i++) {
+    const task = tasks[i];
+    if (
+      !task.file ||
+      task.id ||
+      task.err ||
+      task.done ||
+      task.size > smallLimit ||
+      task.file.type.startsWith("video/") ||
+      /\.(mov|mp4|m4v|webm|mkv|avi|mts|m2ts)$/i.test(task.name) ||
+      size + task.size > 16 * 1024 * 1024
+    )
+      break;
+    group.push(task);
+    size += task.size;
+  }
+  // Retried requests keep their operation keys even if only one file remains.
+  return group.length > 1 || group[0]?.key ? group : [];
+}
+function hexBytes(bytes) {
+  return Array.from(bytes, (n) => n.toString(16).padStart(2, "0")).join("");
+}
+async function sendSmall(group) {
+  const manifest = [];
+  const owner = tasks;
+  for (const t of group) {
+    t.key ||= hexBytes(crypto.getRandomValues(new Uint8Array(32)));
+    // WebCrypto may be unavailable on a plain HTTP LAN. The server still
+    // computes and records SHA-256 for every original.
+    if (crypto.subtle && !t.sha256) {
+      const hash = await crypto.subtle.digest(
+        "SHA-256",
+        await t.file.arrayBuffer(),
+      );
+      t.sha256 = hexBytes(new Uint8Array(hash));
+    }
+    manifest.push({
+      key: t.key,
+      parent: t.parent,
+      name: t.name,
+      size: t.size,
+      modified: Math.floor(t.file.lastModified / 1000),
+      sha256: t.sha256,
+    });
+  }
+  if (tasks !== owner || !me) return;
+  const header = new TextEncoder().encode(JSON.stringify(manifest));
+  const length = new ArrayBuffer(4);
+  new DataView(length).setUint32(0, header.length);
+  const data = new Blob([length, header, ...group.map((t) => t.file)]);
+  const start = performance.now();
+  const receipt = await request("/batch", "PUT", data);
+  if (tasks !== owner || !me) return;
+  if (
+    receipt.items?.length !== group.length ||
+    group.some((t, i) => {
+      const f = receipt.items[i];
+      return (
+        !/^[a-f0-9]{64}$/.test(f?.id) ||
+        !/^[a-f0-9]{64}$/.test(f?.sha256) ||
+        (t.sha256 && t.sha256 !== f.sha256)
+      );
+    })
+  )
+    throw Error(qText("摘要不一致"));
+  const elapsed = performance.now() - start;
+  batchWidth =
+    elapsed > 8000 || receipt.commitMs > 800
+      ? Math.max(2, Math.floor(batchWidth / 2))
+      : Math.min(32, batchWidth + 4);
+  const albums = new Map();
+  group.forEach((t, i) => {
+    t.id = receipt.items[i].id;
+    t.pos = t.size;
+    t.done = true;
+    t.file = null;
+    if (t.album) {
+      if (!albums.has(t.album)) albums.set(t.album, []);
+      albums.get(t.album).push(t.id);
+    }
+  });
+  for (const [id, ids] of albums) {
+    if (tasks !== owner || !me) return;
+    try {
+      await api("collect", { id, ids });
+    } catch {
+      toast(qText("文件已上传，但未加入相册"));
+    }
+  }
+}
+
 async function run() {
   if (running) return;
   running = true;
+  transferStart = performance.now();
+  transferBaseline = tasks.filter((t) => t.done).length;
+  syncStatus();
   try {
-    for (const t of tasks) {
-      if (!me || !tasks.includes(t)) break;
+    const owner = tasks;
+    for (let i = 0; i < tasks.length; i++) {
+      if (!me || tasks !== owner) break;
+      const t = tasks[i];
       if (t.done || t.err) continue;
+      const group = smallGroup(i);
+      if (group.length) {
+        try {
+          await sendSmall(group);
+        } catch (e) {
+          // A lost acknowledgement is ambiguous. Retry with the original keys.
+          batchWidth = Math.max(2, Math.floor(batchWidth / 2));
+          for (const item of group) {
+            item.err = e.message;
+            item.retryGroup = group;
+          }
+        }
+        drawTasks();
+        continue;
+      }
       try {
         const info = t.id
           ? await api("status", { id: t.id })
@@ -3350,7 +3489,10 @@ async function act(b) {
     case "queue":
       return queue();
     case "retry":
-      tasks[k].err = null;
+      for (const item of tasks[k].retryGroup || [tasks[k]]) {
+        if (!item.done) item.err = null;
+        delete item.retryGroup;
+      }
       return run();
     case "drop":
       if (tasks[k].id) await api("cancel", { id: tasks[k].id });

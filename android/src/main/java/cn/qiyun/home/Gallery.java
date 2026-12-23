@@ -722,7 +722,8 @@ final class Gallery {
     void loadVisible() {
         int h = m.scroll.getHeight(), y = m.scroll.getScrollY();
         if (h == 0 || content == null) return;
-        for (ImageView tile : tilesOnPage) {
+        for (int index = 0; index < tilesOnPage.size(); index++) {
+            ImageView tile = tilesOnPage.get(index);
             View parent = (View) tile.getParent();
             if (parent == null || !(parent.getParent() instanceof View)) continue;
             int top = parent.getTop() + ((View) parent.getParent()).getTop() + content.getTop() - y;
@@ -730,7 +731,13 @@ final class Gallery {
                 if (tile.getTag() instanceof JSONObject) {
                     JSONObject item = (JSONObject) tile.getTag();
                     tile.setTag(null);
-                    if (device.active) localThumbnail(item, tile, generation);
+                    if (device.active) {
+                        // Bind changing overlays only for tiles that are approaching the viewport.
+                        FrameLayout frame = (FrameLayout) parent;
+                        device.markers.bind(item, frame);
+                        selection.bind(frame, item, index);
+                        localThumbnail(item, tile, generation);
+                    }
                     else if (item.optString("kind").equals("video")) poster(item, tile);
                     else loadImage(client, generation, item, tile, false);
                 }
@@ -767,11 +774,16 @@ final class Gallery {
         anchors.clear();
         tilesOnPage.clear();
         int i = 0;
+        java.util.TimeZone zone = java.util.TimeZone.getDefault();
         while (i < photos.size()) {
             long t = time(photos.get(i));
             int first = i;
-            String k = date(t, "yyyyMMdd");
-            while (i < photos.size() && date(time(photos.get(i)), "yyyyMMdd").equals(k)) i++;
+            long firstMillis = t * 1000;
+            long key = Math.floorDiv(firstMillis + zone.getOffset(firstMillis), 86400000L);
+            while (++i < photos.size()) {
+                long ms = time(photos.get(i)) * 1000;
+                if (Math.floorDiv(ms + zone.getOffset(ms), 86400000L) != key) break;
+            }
             LinearLayout r = m.put(content, m.row(), F, 37, first == 0 ? 0 : 6, 15, 0);
             r.setTag(date(t, "yyyy · MM"));
             anchors.add(r);
@@ -851,14 +863,13 @@ final class Gallery {
                 mark.setBackground(m.box(0xb0000000, 9, 0));
                 m.pad(mark, 6, 0, 6, 0);
             }
-            if (device.active) device.markers.bind(f, tile);
             if (f.optBoolean("star")) {
                 m
                     .overlay(tile, new View(m), F, 38, Gravity.BOTTOM, 0, 0)
                     .setBackground(m.fade(0, 0x66000000, 0));
                 m.overlay(tile, m.icon("Heart", 16, SUN), 16, 16, Gravity.LEFT | Gravity.BOTTOM, 8, 7);
             }
-            selection.bind(tile, f, index);
+            if (!device.active) selection.bind(tile, f, index);
         }
         int max = 0;
         for (int n : heights) max = Math.max(max, n);

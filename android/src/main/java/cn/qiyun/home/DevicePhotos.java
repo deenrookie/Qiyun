@@ -57,6 +57,15 @@ final class DevicePhotos {
         return out;
     }
 
+    BackupPlan backupPlan() {
+        // matches is immutable once this index is handed to the timeline.
+        List<Photo> snapshot = matches;
+        return new BackupPlan(snapshot.size(), i -> {
+            Photo p = snapshot.get(i);
+            return MediaActions.backupItem(ContentUris.withAppendedId(IMAGES, p.id), p.name, p.relative, p.modified);
+        });
+    }
+
     private static final class Photo {
 
         final String name, album, relative;

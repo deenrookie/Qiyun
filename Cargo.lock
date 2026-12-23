@@ -680,6 +680,7 @@ dependencies = [
  "argon2",
  "axum",
  "fs2",
+ "futures-util",
  "image",
  "jpeg-decoder",
  "kamadak-exif",
