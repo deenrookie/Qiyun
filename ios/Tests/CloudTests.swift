@@ -126,6 +126,20 @@ class CloudTests: XCTestCase {
         let legacy = try await cloud.hashes(compact: false)
         let compact = try await cloud.hashes(compact: true)
         XCTAssertEqual(legacy, compact)
+
+        XCTAssertEqual(capacity.batchLiveV1, true)
+        let still = Pending(asset: "live", name: "live.jpg", modified: job.modified)
+        let motion = Pending(asset: "live", name: "clip.MOV", modified: job.modified, paired: true)
+        let video = motion.file(in: URL.temporaryDirectory)
+        try Data("paired video fixture".utf8).write(to: video)
+        defer { try? FileManager.default.removeItem(at: video) }
+        let pair = [SmallOriginal(job: still, file: file, info: info),
+                    SmallOriginal(job: motion, file: video, info: try fingerprint(video))]
+        _ = try await cloud.uploadBatch(pair, in: URL.temporaryDirectory)
+        let timeline = try await cloud.list(Query())
+        let photo = try XCTUnwrap(timeline.items.first { $0.name == still.name })
+        let clip = try XCTUnwrap(timeline.items.first { $0.name == motion.name })
+        XCTAssertEqual(photo.motionId, clip.id)
         try await cloud.change("logout")
     }
 

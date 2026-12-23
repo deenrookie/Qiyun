@@ -61,7 +61,8 @@ def main(tmp):
             if not run:
                 token = call("login", name="admin", password=password, device="test")["token"]
                 headers["Authorization"] = "Bearer " + token
-                assert call("me")["batchV1"]
+                profile = call("me")
+                assert profile["batchV1"] and profile["batchLiveV1"]
                 pending = call("begin", name="movie.mp4", size=10)["id"]
                 http.request("PUT", f"/chunk/{pending}?offset=0", b"old", headers)
                 assert json.loads(http.getresponse().read())["offset"] == 3
@@ -96,6 +97,15 @@ def main(tmp):
                     time.sleep(.1)
                 else:
                     raise AssertionError("EXIF queue did not recover")
+                if os.environ.get("QY_IOS_FIXTURE"):
+                    frame = (Path(os.environ["QY_IOS_FIXTURE"]) / "ios.batch").read_bytes()
+                    pair = call("batch")["items"]
+                    assert len(pair) == 2
+                    assert all(row["existing"] for row in call("batch")["items"])
+                    rows = call("list", mode="timeline")["items"]
+                    still = next(f for f in rows if f["id"] == pair[0]["id"])
+                    assert still["motionId"] == pair[1]["id"]
+                    print("Swift Live Photo frame, link and replay passed")
             http.close()
         finally:
             if p.poll() is None:

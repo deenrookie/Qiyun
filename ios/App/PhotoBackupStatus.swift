@@ -73,7 +73,8 @@ struct PhotoBackupStatus: View {
                         }.font(.subheadline.monospacedDigit())
                         if backup.running {
                             ProgressView(value: backup.overallProgress).tint(Color.pine)
-                            Text(backup.rate.isEmpty ? L("查看备份队列", "View backup queue") : backup.rate)
+                            Text(backup.connecting ? L("查看备份队列", "View backup queue") :
+                                 [backup.transferLabel, backup.rate].filter { !$0.isEmpty }.joined(separator: "  ·  "))
                                 .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                         } else if let failure = backup.failure {
                             Text(failure).lineLimit(2).font(.caption).foregroundStyle(.secondary)

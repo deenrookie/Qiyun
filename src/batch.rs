@@ -2,7 +2,7 @@
 //! a JSON array of descriptors, then their uncompressed bytes in order.
 //! No SQLite write lock is held while waiting for the client.
 use super::*;
-use futures_util::TryStreamExt;
+use futures_util::{StreamExt, TryStreamExt, stream};
 use rusqlite::TransactionBehavior::Immediate;
 use std::{
     io,
@@ -32,6 +32,9 @@ struct Entry {
     folders: Option<Vec<String>>,
     #[serde(default)]
     sha256: String,
+    // The preceding descriptor is the still from the same Photos asset.
+    #[serde(default)]
+    paired: bool,
     // Web picker operation ID. A new selection may intentionally repeat a file.
     #[serde(default)]
     key: String,
@@ -49,12 +52,31 @@ fn validate(items: &[Entry]) -> Result<u64> {
     );
     let mut total = 0;
     let mut keys = std::collections::HashSet::new();
-    for e in items {
+    for (i, e) in items.iter().enumerate() {
         native::valid(&e.name)?;
-        ensure!(
-            e.size <= 4 * MIB && media::format(&e.name).0 != "video",
-            Client("请使用分块上传")
-        );
+        ensure!(e.size <= 4 * MIB, Client("请使用分块上传"));
+        if e.paired {
+            ensure!(
+                i > 0
+                    && e.size > 0
+                    && e.folders.is_some()
+                    && media::format(&e.name).1 == "video/quicktime",
+                Client("备份参数错误")
+            );
+            let still = &items[i - 1];
+            ensure!(
+                still.folders == e.folders
+                    && still.size > 0
+                    && !still.paired
+                    && media::format(&still.name).0 == "image",
+                Client("备份参数错误")
+            );
+        } else {
+            ensure!(
+                media::format(&e.name).0 != "video",
+                Client("请使用分块上传")
+            );
+        }
         if let Some(folders) = &e.folders {
             ensure!(
                 e.key.is_empty() && e.parent.is_empty() && folders.len() <= 64 && hex(&e.sha256),
@@ -183,6 +205,7 @@ async fn receive(
         names: Vec::new(),
     };
     let mut block = vec![0; 256 * 1024];
+    let mut staged_files = Vec::with_capacity(items.len());
     for item in &mut items {
         let name = random();
         let mut file = tokio::fs::File::create_new(stage.folder.join(&name)).await?;
@@ -206,12 +229,19 @@ async fn receive(
         );
         item.sha256 = digest;
         file.flush().await?;
-        file.sync_all().await?;
+        staged_files.push(file);
     }
     ensure!(
         stream.read(&mut block[..1]).await? == 0,
         Client("上传长度不一致")
     );
+    // The filesystem can coalesce commits. Every original must still be
+    // durable before we take the database write lock or journal a rename.
+    stream::iter(staged_files)
+        .map(|file| async move { file.sync_all().await })
+        .buffer_unordered(4)
+        .try_collect::<Vec<_>>()
+        .await?;
     Ok((owner, pool, items, stage))
 }
 
@@ -231,7 +261,8 @@ fn commit(
     let mut moves = native::Moves::default();
     let mut receipts = Vec::new();
     let mut fresh = std::collections::HashMap::<String, String>::new();
-    for (entry, name) in items.iter().zip(&stage.names) {
+    let mut previous = String::new();
+    for (index, (entry, name)) in items.iter().zip(&stage.names).enumerate() {
         let v = serde_json::to_value(entry)?;
         let source = if let Some(parts) = &entry.folders {
             digest(&json!([parts, entry.name, entry.sha256]).to_string())
@@ -254,7 +285,7 @@ fn commit(
             if matches!(known, Some((_, 0))) {
                 return Ok((
                     StatusCode::CONFLICT,
-                    Json(json!({"resume":true,"error":"请继续分块上传"})),
+                    Json(json!({"resume":true,"index":index,"error":"请继续分块上传"})),
                 )
                     .into_response());
             }
@@ -285,6 +316,25 @@ fn commit(
                 id
             }
         };
+        if entry.paired {
+            // An earlier upload may have been moved. Never relink across
+            // directories or replace a different pairing on retry.
+            tx.execute(
+                "INSERT OR IGNORE INTO live_pairs(photo,movie)
+                 SELECT p.id,m.id FROM files p JOIN files m ON m.parent=p.parent
+                 WHERE p.id=? AND m.id=? AND p.uid=? AND m.uid=p.uid AND p.ready=1
+                 AND m.ready=1 AND p.trash=0 AND m.trash=0 AND p.kind='image' AND m.kind='video'",
+                params![previous, id, u],
+            )?;
+            ensure!(
+                tx.has(
+                    "SELECT 1 FROM live_pairs WHERE photo=? AND movie=?",
+                    params![previous, id]
+                )?,
+                Client("备份参数错误")
+            );
+        }
+        previous.clone_from(&id);
         fresh.insert(source, id.clone());
         receipts.push(json!({"id":id,"sha256":entry.sha256,"existing":done}));
     }

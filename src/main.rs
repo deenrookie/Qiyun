@@ -305,7 +305,7 @@ fn api_sync(app: App, h: HeaderMap, v: Value) -> Result<Response> {
                 [u],
                 |r| r.get(0),
             )?;
-            json!({"batchV1":true,"profile":profile(),"media":derivative::capabilities(),"name":user.name,"admin":user.admin,"used":used,"free":fs2::available_space(&app.root)?,"total":fs2::total_space(&app.root)?})
+            json!({"batchV1":true,"batchLiveV1":true,"profile":profile(),"media":derivative::capabilities(),"name":user.name,"admin":user.admin,"used":used,"free":fs2::available_space(&app.root)?,"total":fs2::total_space(&app.root)?})
         }
         "createUser" => {
             ensure!(user.admin, Client("仅管理员可以添加成员"));

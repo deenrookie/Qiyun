@@ -55,6 +55,95 @@ async function eventually(check) {
   assert.fail("timed out waiting for background task");
 }
 
+test("Live Photos: linked originals, replay, collision, isolation and trash", async (t) => {
+  const { s, c } = await setup(t);
+  assert.equal((await c.api("me")).batchLiveV1, true);
+  const still = row("A.HEIC", "image");
+  const movie = row("B.MOV", "motion", { paired: true });
+  const [a, b] = await batch(c, [still, movie]);
+  const [x, y] = await batch(c, [
+    row("A.HEIC", "new"),
+    row("A.MOV", "new movie", { paired: true }),
+  ]);
+  const list = async () => (await c.api("list", { mode: "timeline" })).items;
+  const pair = async (id) => (await list()).find((f) => f.id === id).motionId;
+  assert.equal(await pair(a.id), b.id);
+  assert.equal(await pair(x.id), y.id);
+  assert.equal((await list()).find((f) => f.id === x.id).name, "A (1).HEIC");
+  await s.restart();
+  assert.deepEqual(
+    (await batch(c, [still, movie])).map((f) => f.id),
+    [a.id, b.id],
+  );
+  assert.equal((await list()).length, 4);
+  await c.api("discard", { ids: [b.id] });
+  assert.equal(await pair(a.id), null);
+  await c.api("restore", { id: b.id });
+  assert.equal(await pair(a.id), b.id);
+  await c.api("createUser", { name: "second", password: s.password });
+  const other = s.client();
+  await other.login("second");
+  const second = await batch(other, [still, movie]);
+  assert.notEqual(second[0].id, a.id);
+  assert.equal(
+    (await other.api("list", { mode: "timeline" })).items.find(
+      (f) => f.id === second[0].id,
+    ).motionId,
+    second[1].id,
+  );
+  const alt = row("another.mov", "other", { paired: true });
+  assert.equal((await send(c, frame([still, alt]))).status, 400);
+  assert.equal(await pair(a.id), b.id);
+  assert.equal((await list()).length, 4);
+  for (const [id, body] of [
+    [a.id, still.data],
+    [b.id, movie.data],
+  ]) {
+    assert.deepEqual(
+      Buffer.from(await (await c.raw("/file/" + id)).arrayBuffer()),
+      body,
+    );
+  }
+});
+test("Live Photos: reject invalid pairs, resume only the conflicting component, preserve queue", async (t) => {
+  const { s, c } = await setup(t);
+  const a = row("P.jpg", "image"),
+    b = row("P.mov", "abcdef", { paired: true });
+  for (const items of [
+    [b],
+    [a, row("P.mov", "abc")],
+    [row("abc.txt", "abc"), b],
+    [a, row("v.mp4", "a", { paired: true })],
+    [a, row("v.mov", "b", { paired: true, folders: ["Other"] })],
+    [a, b, b],
+    [a, row("x.mov", "x", { paired: true, size: 4 * MiB + 1 })],
+    [a, row("x.mov", "", { paired: true })],
+    [a, row("x.mov", "abc", { paired: true, sha256: sha("bad") })],
+  ]) {
+    assert.equal((await send(c, frame(items))).status, 400);
+  }
+  const { id } = await c.api("begin", b.meta);
+  assert.ok((await c.chunk(id, 0, Buffer.from("abc"))).ok);
+  const res = await send(c, frame([a, b]));
+  assert.equal(res.status, 409);
+  const info = await res.json();
+  assert.ok(info.resume && info.index === 1);
+  assert.equal((await c.api("list", { mode: "timeline" })).total, 0);
+  assert.equal((await c.api("status", { id })).offset, 3);
+  assert.ok((await c.chunk(id, 3, Buffer.from("def"))).ok);
+  await c.api("finish", { id });
+  const ids = await batch(c, [a, b]);
+  assert.equal(ids[1].id, id);
+  assert.equal(
+    (await c.api("list", { mode: "timeline" })).items.find(
+      (f) => f.id === ids[0].id,
+    ).motionId,
+    id,
+  );
+  assert.deepEqual(await c.api("pending"), []);
+  assert.deepEqual(await readdir(join(s.data, ".qiyun", "batches")), []);
+});
+
 test("batch: exact originals, Unicode, duplicates, distinct same-name files, web retry, albums", async (t) => {
   const { s, c } = await setup(t);
   const img = await readFile("web/cover.jpg");

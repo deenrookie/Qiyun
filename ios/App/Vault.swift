@@ -30,7 +30,7 @@ struct Vault: View {
                     } else if backup.pending.isEmpty {
                         Text(L("选择手机上的照片和视频", "Select photos and videos on your device")).font(.subheadline).foregroundStyle(.secondary)
                     } else {
-                        Text(backup.pending.first?.name ?? "").lineLimit(1)
+                        Text(backup.running ? (backup.transferring ?? backup.transferLabel) : (backup.pending.first?.name ?? "")).lineLimit(1)
                         ProgressView(value: backup.running ? backup.overallProgress : 0)
                         Text(backup.failure ?? "\(backup.pending.count)" + L(" 项待处理", " pending")).font(.caption)
                     }
@@ -81,8 +81,9 @@ struct QueuePanel: View {
                         ProgressView(L("正在核对云端记录", "Checking cloud copies"))
                     } else if backup.running {
                         ProgressView(value: backup.overallProgress)
+                        Text(backup.transferLabel).font(.caption.monospacedDigit())
                         if backup.progress > 0 && backup.progress < 1 {
-                            ProgressView(backup.pending.first?.name ?? "", value: backup.progress).font(.caption)
+                            ProgressView(backup.transferring ?? "", value: backup.progress).font(.caption)
                         }
                         Text("\(backup.processed) / \(backup.processed + backup.pending.count)")
                             .font(.caption.monospacedDigit())

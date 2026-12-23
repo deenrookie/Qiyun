@@ -2,8 +2,6 @@ import CryptoKit
 import UIKit
 import Photos
 
-struct Fingerprint { let hash: String; let size: Int64 }
-
 func fingerprint(_ file: URL) throws -> Fingerprint {
     let handle = try FileHandle(forReadingFrom: file)
     defer { try? handle.close() }
@@ -55,6 +53,9 @@ func fingerprint(_ file: URL) throws -> Fingerprint {
                 guard let response = task.response, response.url?.host == task.originalRequest?.url?.host else {
                     throw Problem.invalid
                 }
+                if (response as? HTTPURLResponse)?.statusCode == 409,
+                   let continuation = try? JSONDecoder().decode(ResumeBatch.self, from: bytes),
+                   continuation.resume { throw continuation }
                 try Cloud.validate(response, bytes)
                 callback.resume(returning: bytes)
             } catch { callback.resume(throwing: error) }
@@ -189,6 +190,12 @@ extension Cloud {
     @Published var failure: String?
     @Published var completed = 0
     @Published var rate = ""
+    @Published private(set) var batchSize = 0
+    @Published private(set) var transferring: String?
+    var transferLabel: String {
+        if batchSize > 1 { return L("本批 \(batchSize) 个文件", "Batch of \(batchSize) files") }
+        return batchSize == 1 ? L("单文件上传", "Single file") : L("正在准备原件", "Preparing originals")
+    }
     @Published var running = false
     @Published var checking = false
     private var runner: Task<Void, Never>?
@@ -343,6 +350,7 @@ extension Cloud {
         firstCompleted = completed
         connecting = true
         progress = 0
+        batchSize = 0
         rate = ""
         running = true
         failure = nil
@@ -353,6 +361,8 @@ extension Cloud {
                 running = false
                 connecting = false
                 runner = nil
+                batchSize = 0
+                transferring = nil
                 if active && !Task.isCancelled && failure == nil { showCompletion() }
             }
             do {
@@ -361,7 +371,7 @@ extension Cloud {
                 }
                 let profile: Capacity = try await cloud.call("me")
                 let batches = profile.batchV1 == true
-                var legacyRemaining = 0
+                let live = batches && profile.batchLiveV1 == true
                 var hashes = (try? await cloud.hashes(compact: batches)) ?? []
                 hashes = hashes.filter { $0.isKey }
                 try Task.checkCancellation()
@@ -369,82 +379,70 @@ extension Cloud {
                 let started = ProcessInfo.processInfo.systemUptime
                 let initial = completed
                 rate = ""
+                let planner = BackupBatch()
                 var width = 16
                 while !pending.isEmpty {
                     try Task.checkCancellation()
-                    var group: [SmallOriginal] = []
-                    var bytes: Int64 = 0
-                    let candidates = Array(pending.prefix(batches && legacyRemaining == 0 ? width : 1))
                     progress = 0
-                    for item in candidates {
-                        try Task.checkCancellation()
-                        if !group.isEmpty && !SmallOriginal.eligible(item) { break }
-                        let url = item.file(in: root)
+                    batchSize = 0
+                    transferring = nil
+                    let window = Array(pending.prefix(batches ? width * 2 + 1 : 1))
+                    let directory = root
+                    let group = try await planner.prepare(window, width: batches ? width : 1, live: live) { job in
+                        let file = job.file(in: directory)
                         do {
-                            if item.asset != nil { try await Library.export(item, to: url) }
-                            let info = try await Library.digest(url)
-                            if !group.isEmpty && (info.size > 4194304 || info.size + bytes > 16777216) {
-                                if item.asset != nil { try? FileManager.default.removeItem(at: url) }
-                                break
-                            }
-                            group.append(SmallOriginal(job: item, file: url, info: info))
-                            bytes += info.size
-                            if !SmallOriginal.eligible(item) || info.size > 4194304 { break }
+                            if job.asset != nil { try await Library.export(job, to: file) }
+                            return SmallOriginal(job: job, file: file, info: try await Library.digest(file))
                         } catch {
-                            if group.isEmpty || Task.isCancelled { throw error }
-                            break
+                            if job.asset != nil { try? FileManager.default.removeItem(at: file) }
+                            throw error
                         }
                     }
-                    try Task.checkCancellation()
-                    var seen = Set<String>()
-                    let send = group.filter {
-                        let first = seen.insert($0.info.hash).inserted
-                        return $0.job.asset == nil || (first && !hashes.contains($0.info.hash))
-                    }
-                    if send.count > 1 {
-                        let before = ProcessInfo.processInfo.systemUptime
-                        do {
-                            let ms = try await cloud.uploadBatch(send, in: root)
-                            width = ms > 800 || ProcessInfo.processInfo.systemUptime - before > 8
-                                ? max(2, width / 2) : min(32, width + 4)
-                        } catch {
-                            try Task.checkCancellation()
-                            // Reconcile through begin() if a legacy partial exists or the ACK was lost.
-                            legacyRemaining = group.count
-                            width = max(2, width / 2)
-                            continue
-                        }
-                    } else if let entry = send.first {
-                        try await cloud.upload(entry.job, file: entry.file, info: entry.info) { self.progress = $0 }
+                    defer { group.forEach { $0.discardExport() } }
+                    let send = BackupBatch.missing(group, known: hashes)
+                    let before = ProcessInfo.processInfo.systemUptime
+                    let commit = try await BackupBatch.transmit(send, batch: { files in
+                        batchSize = files.count
+                        transferring = nil
+                        return try await cloud.uploadBatch(files, in: root)
+                    }, single: { entry in
+                        try await uploadSingle(entry)
+                    })
+                    if let ms = commit {
+                        width = ms > 800 || ProcessInfo.processInfo.systemUptime - before > 8
+                            ? max(2, width / 2) : min(BackupBatch.maxCount, width + 4)
                     }
                     try Task.checkCancellation()
                     while true {
-                        guard active, pending.prefix(group.count).map(\.id) == group.map({ $0.job.id })
-                        else { throw Problem.invalid }
+                        guard active else { throw CancellationError() }
                         let version = revision
-                        var next = book
-                        for entry in group where entry.job.asset != nil {
-                            next.uploaded[ReceiptBook.key(entry.job)] = entry.info.hash
-                        }
-                        next.pending.removeFirst(group.count)
+                        let next = try await book.confirming(group)
                         if try await publish(next, replacing: version) { break }
                     }
                     for entry in group {
                         hashes.insert(entry.info.hash)
-                        try? FileManager.default.removeItem(at: entry.file)
+                        if entry.job.asset == nil { try? FileManager.default.removeItem(at: entry.file) }
                     }
-                    legacyRemaining = max(0, legacyRemaining - group.count)
                     completed += group.count
                     progress = 1
                     let elapsed = ProcessInfo.processInfo.systemUptime - started
                     if elapsed >= 1 {
                         let speed = Double(completed - initial) / elapsed
                         let eta = Int(Double(pending.count) / speed)
-                        rate = String(format: "%.1f/s  ·  ~%d:%02d", speed, eta / 60, eta % 60)
+                        rate = String(format: L("%.1f 文件/秒  ·  约 %d:%02d", "%.1f files/s  ·  ~%d:%02d"),
+                                      speed, eta / 60, eta % 60)
                     }
                 }
             } catch { if !Task.isCancelled { failure = error.localizedDescription } }
         }
+    }
+
+    private func uploadSingle(_ entry: SmallOriginal) async throws {
+        try Task.checkCancellation()
+        batchSize = 1
+        transferring = entry.job.name
+        progress = 0
+        try await cloud.upload(entry.job, file: entry.file, info: entry.info) { self.progress = $0 }
     }
 
     func remove(_ item: Pending) {

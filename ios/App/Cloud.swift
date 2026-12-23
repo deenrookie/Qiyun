@@ -88,6 +88,7 @@ struct Item: Identifiable, Decodable, Hashable {
     let size, shot: Int64
     let mine: Bool
     let hash: String?
+    var motionId: String? = nil
     var star: Bool
     var meta: PhotoMeta? = nil
     var local = false
@@ -96,10 +97,10 @@ struct Item: Identifiable, Decodable, Hashable {
     var duration: Double = 0
     var date: Date { Date(timeIntervalSince1970: Double(shot)) }
     var media: Bool { kind == "image" || kind == "video" }
-    enum CodingKeys: String, CodingKey { case id, name, kind, size, shot, mine, hash, star, meta }
+    enum CodingKeys: String, CodingKey { case id, name, kind, size, shot, mine, hash, star, meta, motionId }
 }
 struct Page: Decodable { let items: [Item]; let total: Int }
-struct Capacity: Decodable { let free, used, total: Int64; let profile: String; let batchV1: Bool? }
+struct Capacity: Decodable { let free, used, total: Int64; let profile: String; let batchV1, batchLiveV1: Bool? }
 struct Album: Identifiable, Decodable { let id, name, role: String; let cover: String?; let total: Int }
 struct Albums: Decodable { let albums: [Album] }
 struct Month: Identifiable, Decodable { let id, key: String; let count: Int }
