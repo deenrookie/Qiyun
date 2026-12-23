@@ -25,11 +25,21 @@ final class Backup {
     private String lastError = "";
     volatile boolean stopped;
 
-    interface Progress {
-        void update(String text);
+    static volatile long revision;
+    volatile int total, position, percent = -1;
+    private boolean manualSelection;
+    private long lastWrite;
+
+    static void release() {
+        current = null;
+        active.set(false);
+        revision++;
     }
 
-    private Progress listener;
+    String counter() {
+        if (position == 0) return Lang.t("正在准备备份…");
+        return position + " / " + total + (percent < 0 ? "" : "  ·  " + percent + "%");
+    }
 
     Backup(Context ctx) {
         resolver = ctx.getContentResolver();
@@ -43,12 +53,9 @@ final class Backup {
     }
 
     void status(String s) {
-        if (listener != null) {
-            listener.update(s);
-            prefs.edit().putString("result", s).apply();
-            return;
-        }
-        prefs.edit().putString("result", s).putString("folderResult", s).apply();
+        SharedPreferences.Editor edit = prefs.edit().putString("result", s);
+        if (!manualSelection) edit.putString("folderResult", s);
+        edit.apply();
     }
 
     String result() {
@@ -97,8 +104,8 @@ final class Backup {
     }
 
     // Manual selections never expand into a directory scan, even after process death.
-    String selected(List<Item> files, Set<Uri> completed, Progress progress, boolean onlyMissing) {
-        listener = progress;
+    void selected(List<Item> files, boolean onlyMissing) {
+        manualSelection = true;
         current = this;
         batch = UUID.randomUUID().toString();
         try {
@@ -112,16 +119,17 @@ final class Backup {
             }
             Periodic.arm(context, false);
             queue.enqueue("", files, onlyMissing, batch);
+            if (prefs.getBoolean("queuePaused", false)) pause();
             connect();
-            drain(false, batch, completed);
+            drain(false, batch);
             check();
-            return report(failed == 0 ? Lang.t("手动备份完成") : Lang.t("手动备份有未完成项"));
+            report(failed == 0 ? Lang.t("手动备份完成") : Lang.t("手动备份有未完成项"));
         } catch (InterruptedException e) {
             if (userPaused) queue.pause(batch);
-            return report(Lang.t("手动备份已暂停"));
+            report(Lang.t("手动备份已暂停"));
         } catch (Exception e) {
             lastError = reason(e);
-            return report(Lang.t("手动备份中断"));
+            report(Lang.t("手动备份中断"));
         } finally {
             finish(false, false);
         }
@@ -134,7 +142,7 @@ final class Backup {
         client.call(new JSONObject().put("action", "me"));
     }
 
-    private String report(String label) {
+    private void report(String label) {
         String report = new java.text.SimpleDateFormat(Lang.t("M月d日 HH:mm"), Lang.locale()).format(
             new Date()
         ) +
@@ -142,19 +150,12 @@ final class Backup {
         label +
         "\n" +
         result();
-        prefs.edit().putString("result", report).apply();
-        if (listener == null) status(report);
-        return report;
+        status(report);
     }
 
     private void finish(boolean folders, boolean job) {
-        listener = null;
-        try {
-            if (!job) Periodic.reconcile(context, folders);
-        } finally {
-            current = null;
-            active.set(false);
-        }
+        if (job) release();
+        else Periodic.reconcile(context, folders);
     }
 
     private void checkSelection(Item file) throws Exception {
@@ -174,8 +175,8 @@ final class Backup {
         }
     }
 
-    private void drain(boolean folders, String only, Set<Uri> completed) throws Exception {
-        int total = queue.count((folders ? "origin<>''" : "origin=''") + " AND paused=0");
+    private void drain(boolean folders, String only) throws Exception {
+        total = queue.remaining(folders, only);
         long cursor = 0;
         int at = 0;
         while (true) {
@@ -190,7 +191,9 @@ final class Backup {
                     status(Lang.t("正在复核云端记录…"));
                     existing = CloudIndex.read(client, this::check);
                 }
-                status((++at) + " / " + total + "   ·   " + f.name);
+                percent = -1;
+                position = ++at;
+                status(counter() + "   ·   " + f.name);
                 try {
                     List<String> dest = new ArrayList<>(
                         Arrays.asList("手机备份", prefs.getString("device", "Android"))
@@ -199,7 +202,6 @@ final class Backup {
                     if (!folders && only == null) checkSelection(f);
                     upload(f.uri, f.name, dest, f.modified / 1000, row.onlyMissing);
                     queue.done(row.id);
-                    if (completed != null) completed.add(f.uri);
                     if (
                         !folders &&
                         !DocumentsContract.isTreeUri(f.uri) &&
@@ -244,10 +246,13 @@ final class Backup {
     // Caller reserves active. Scan markers survive interruption independently of the upload cursor.
     boolean execute(boolean folders, boolean scan, boolean job) {
         current = this;
+        manualSelection = !folders;
         try {
             if (!prefs.contains("secret")) return false;
             if (folders && scan) prefs.edit().putBoolean("scanPending", true).commit();
             if (!job) Periodic.arm(context, folders);
+            if (prefs.getBoolean("queuePaused", false)) pause();
+            check();
             if (folders && prefs.getBoolean("scanPending", false)) {
                 boolean complete = scanFolders();
                 prefs
@@ -258,7 +263,7 @@ final class Backup {
             }
             if (queue.pending(folders)) {
                 connect();
-                drain(folders, null, null);
+                drain(folders, null);
             }
             check();
             report(failed == 0 ? Lang.t("备份完成") : Lang.t("备份有未完成项"));
@@ -447,7 +452,12 @@ final class Backup {
                 long end = client.request("/chunk/" + id + "?offset=" + pos, block, n).getLong("offset");
                 if (end != pos + n) throw new IOException(Lang.t("上传位置不一致"));
                 pos = end;
-                status(name + " · " + ((100 * pos) / size) + "%\n" + result());
+                percent = (int) (100 * pos / size);
+                long now = android.os.SystemClock.elapsedRealtime();
+                if (now - lastWrite >= 450) {
+                    lastWrite = now;
+                    status(counter() + "   ·   " + name + "\n" + result());
+                }
             }
         }
         check();

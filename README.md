@@ -9,14 +9,14 @@
 <p align="center">
   <a href="https://github.com/deenrookie/Qiyun/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/deenrookie/Qiyun?style=flat-square&color=287572&label=Qiyun"></a>
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-b96839?style=flat-square">
-  <a href="https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-android.apk"><img alt="Android 8+" src="https://img.shields.io/badge/Android-8.0%2B-287572?style=flat-square"></a>
+  <a href="https://github.com/deenrookie/Qiyun/releases/download/v4.2.3/qiyun-android.apk"><img alt="Android 8+" src="https://img.shields.io/badge/Android-8.0%2B-287572?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-34525b?style=flat-square"></a>
 </p>
 <p align="center">
   <a href="#start">Quick start</a> &nbsp; / &nbsp;
   <a href="#tour">Watch the demos</a> &nbsp; / &nbsp;
   <a href="#compare">Compare</a> &nbsp; / &nbsp;
-  <a href="https://github.com/deenrookie/Qiyun/releases/latest">Downloads</a>
+  <a href="#quick-start">Downloads</a>
 </p>
 
 Qiyun is a self-hosted family library for a PC, NAS or Linux router. Back up albums and folders from Android, then browse by date, play videos and build shared albums in a browser. The Rust server bundles the web app and SQLite. You can start with a single executable.
@@ -34,18 +34,18 @@ Qiyun is a self-hosted family library for a PC, NAS or Linux router. Back up alb
 
 ## Quick start
 
-Choose one server package. Add the Android app for scheduled phone backups.
+Choose one 4.2.2 server package. Add the Android app for scheduled phone backups.
 
-| Device | Download 4.2.2 | Entry point |
+| Device | Download | Entry point |
 | --- | --- | --- |
 | Windows 10 / 11 | [x64 · ZIP](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-4.2.2-windows-x64.zip) | `Start.cmd en` |
 | Linux / NAS | [x86_64 + ARM64 · tar.gz](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-4.2.2-linux.tar.gz) | `qiyun-amd64` / `qiyun-arm64` |
 | Linux / OpenWrt | [ARM64](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-4.2.2-router-arm64.tar.gz) · [x86_64](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-4.2.2-router-amd64.tar.gz) | `run-router` |
-| Android 8.0+ | [APK](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-android.apk) | Scan the QR code or enter the full server URL |
+| Android 8.0+ | [APK · 4.2.3](https://github.com/deenrookie/Qiyun/releases/download/v4.2.3/qiyun-android.apk) | Scan the QR code or enter the full server URL |
 | iPhone / iPad · iOS 17+ | [Native client preview](ios/README.md) · [Builds](https://github.com/deenrookie/Qiyun/actions/workflows/ios.yml) | Use Xcode to sign for your device, or install the simulator build |
 | iOS / macOS / other devices | Browser | Open the URL printed by the server |
 
-[SHA-256](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/SHA256SUMS.txt) · [Release notes](https://github.com/deenrookie/Qiyun/releases/tag/v4.2.2)
+[Android SHA-256](https://github.com/deenrookie/Qiyun/releases/download/v4.2.3/SHA256SUMS.txt) · [Android release notes](https://github.com/deenrookie/Qiyun/releases/tag/v4.2.3) · [Server checksums](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/SHA256SUMS.txt) · [Server release notes](https://github.com/deenrookie/Qiyun/releases/tag/v4.2.2)
 
 ### Start on Windows
 

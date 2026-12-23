@@ -426,25 +426,9 @@ final class Selection {
         m.add(
             panel,
             m.button(Lang.t("开始备份"), true, v -> {
-                if (!Backup.active.compareAndSet(false, true)) {
-                    m.msg(Lang.t("已有备份正在运行"));
-                    return;
-                }
+                if (!BackupService.selected(m, jobs, true)) return;
                 d.dismiss();
                 clear();
-                int gen = g.generation;
-                Backup worker = new Backup(m.getApplicationContext());
-                m.msg(Lang.t("正在备份 ") + Lang.count(jobs.size(), " 项"));
-                new Thread(
-                    () -> {
-                        String result = worker.selected(jobs, new HashSet<>(), s -> {}, true);
-                        g.ui(gen, () -> {
-                            g.device.markers.scan(g.photos);
-                            m.msg(result);
-                        });
-                    },
-                    "qiyun-selection"
-                ).start();
             }),
             48,
             18

@@ -120,6 +120,17 @@ public final class Main extends Ui {
     private final Handler timer = new Handler(Looper.getMainLooper());
     private final Runnable refresh = new Runnable() {
         public void run() {
+            if (seenBackup != Backup.revision) {
+                seenBackup = Backup.revision;
+                if (gallery != null && gallery.device.active) {
+                    gallery.device.markers.scan(gallery.photos);
+                } else if (gallery != null && tab == 0 && gallery.mode.equals("timeline") &&
+                    gallery.skip == 0 && gallery.deck == null && !gallery.selection.active() &&
+                    scroll != null && scroll.getScrollY() == 0 && !pulling) {
+                    // Only update an idle first page. Do not reset a preview or scroll position.
+                    gallery.load();
+                }
+            }
             sync();
             timer.postDelayed(this, 500);
         }
@@ -134,6 +145,20 @@ public final class Main extends Ui {
         downloads = new Downloads(this);
         MediaActions.clearExpired(getCacheDir());
         show();
+        openBackupQueue(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        openBackupQueue(intent);
+    }
+
+    private void openBackupQueue(Intent intent) {
+        if (gallery != null && BackupService.SHOW_QUEUE.equals(intent.getAction())) {
+            intent.setAction(null);
+            new BackupSettings(this).tasks();
+        }
     }
 
     @Override
@@ -219,6 +244,8 @@ public final class Main extends Ui {
         return k.equals("result") ? Lang.report(s) : s;
     }
 
+    private long seenBackup = Backup.revision;
+
     void sync() {
         if (top == null) return;
         boolean busy = Backup.active.get(), dir = prefs.contains("dir");
@@ -248,7 +275,9 @@ public final class Main extends Ui {
                 String q = new BackupSettings(this).queueLabel();
                 if (!q.contentEquals(queueSummary.getText())) queueSummary.setText(q);
             }
-            log = Lang.report(prefs.getString("folderResult", Lang.contains(log, "手动备份") ? "" : log));
+            if (!busy) log = Lang.report(
+                prefs.getString("folderResult", Lang.contains(log, "手动备份") ? "" : log)
+            );
             if (log.isEmpty()) log = dir
                 ? Lang.t("准备就绪，可立即备份已授权的文件夹")
                 : Lang.t("选择手机上的相册或文件夹");
@@ -471,6 +500,10 @@ public final class Main extends Ui {
     }
 
     void backupSheet() {
+        if (Backup.active.get() || prefs.getBoolean("queuePaused", false)) {
+            new BackupSettings(this).tasks();
+            return;
+        }
         LinearLayout panel = col();
         panel.setBackground(box(PAPER, 28, HAIR));
         pad(panel, 20, 15, 20, 17);
@@ -623,7 +656,7 @@ public final class Main extends Ui {
         manager.configure(settings);
         option(settings, "FolderOpen", Lang.t("网页文件管理"), Lang.t("所有文件、私密空间和外链"), v -> web()
         );
-        label(b, Lang.t("后台备份仅使用非计费网络。手机删除文件不会影响云端。"), 12, SECOND, false, 9);
+        label(b, Lang.t("手动备份可切到后台继续。定期备份和自动重试仅使用非计费网络。"), 12, SECOND, false, 9);
     }
 
     void web() {
@@ -649,7 +682,7 @@ public final class Main extends Ui {
         option(panel, "Server", Lang.t("家庭服务器"), pref("base"), v -> web());
         LinearLayout language = option(panel, "Globe", Lang.t("语言"), Lang.other(), null);
         fit(language, icon("ChevronRight", 16, DIM), 16, 16);
-        label(panel, Lang.t("栖云 4.2.2  ·  退出后将取消定期备份并释放目录授权。"), 13, SECOND, false, 12);
+        label(panel, Lang.t("栖云 4.2.3  ·  退出后将取消定期备份并释放目录授权。"), 13, SECOND, false, 12);
         Dialog d = sheet(panel);
         click(language, v -> {
             d.dismiss();

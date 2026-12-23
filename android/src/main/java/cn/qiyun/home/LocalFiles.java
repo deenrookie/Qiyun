@@ -15,7 +15,6 @@ import android.widget.*;
 import java.io.*;
 import java.util.*;
 import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicReference;
 
 public final class LocalFiles extends Ui {
 
@@ -48,8 +47,8 @@ public final class LocalFiles extends Ui {
     EditText query;
     ListView list;
     int filter, generation;
-    boolean reviewing, busy, loading;
-    Backup task;
+    boolean reviewing, loading;
+    private String openedSession;
     static final int UNKNOWN = 0, MISSING = 1, SAVED = 2, UNREADABLE = 3;
     final TextView[] states = new TextView[3];
     final ExecutorService checks = Executors.newSingleThreadExecutor();
@@ -125,6 +124,7 @@ public final class LocalFiles extends Ui {
     public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = Client.prefs(this);
+        openedSession = prefs.getString("secret", null);
         if (!prefs.contains("secret")) {
             finish();
             return;
@@ -254,10 +254,8 @@ public final class LocalFiles extends Ui {
             TextView chip = states[i] = flex(statusBar, single("", 13, TEXT, true), F);
             chip.setGravity(C);
             click(chip, v -> {
-                if (!busy) {
-                    stateFilter = k;
-                    applyFilter();
-                }
+                stateFilter = k;
+                applyFilter();
             });
         }
         LinearLayout crumbs = put(browser, row(), F, 39, 0, 16, 0);
@@ -275,7 +273,7 @@ public final class LocalFiles extends Ui {
         list.setVerticalScrollBarEnabled(false);
         list.setAdapter(adapter);
         list.setOnItemClickListener((parent, v, i, id) -> {
-            if (busy || loading || i >= visible.size()) return;
+            if (loading || i >= visible.size()) return;
             Entry e = visible.get(i);
             if (e.directory) {
                 path.add(e);
@@ -283,7 +281,7 @@ public final class LocalFiles extends Ui {
             } else toggle(e);
         });
         list.setOnItemLongClickListener((parent, v, i, id) -> {
-            if (!busy && i < visible.size() && !visible.get(i).directory) preview(visible.get(i));
+            if (i < visible.size() && !visible.get(i).directory) preview(visible.get(i));
             return true;
         });
         grid = overlay(stage, new GridView(this), F, F, C, 0, 0);
@@ -297,10 +295,10 @@ public final class LocalFiles extends Ui {
         grid.setVerticalScrollBarEnabled(false);
         grid.setAdapter(tiles);
         grid.setOnItemClickListener((p, v, i, id) -> {
-            if (!busy && i < visible.size()) preview(visible.get(i));
+            if (i < visible.size()) preview(visible.get(i));
         });
         grid.setOnItemLongClickListener((p, v, i, id) -> {
-            if (!busy && i < visible.size()) toggle(visible.get(i));
+            if (i < visible.size()) toggle(visible.get(i));
             return true;
         });
         empty = overlay(stage, text("", 14, SECOND, false), F, W, C, 0, 0);
@@ -313,12 +311,18 @@ public final class LocalFiles extends Ui {
         total = add(summary, single("", 15, TEXT, true), 23, 0);
         reviewLink = add(summary, single("", 12, TEAL, false), 20, 2);
         click(summary, v -> {
-            if (!busy && !loading && !chosen.isEmpty() && (tree != null || photos)) review(!reviewing);
+            if (chosen.isEmpty() && showingTransfer) startActivity(BackupService.queueIntent(this));
+            else if (!loading && !chosen.isEmpty() && (tree != null || photos)) review(!reviewing);
         });
         send = fit(
             footer,
             button(Lang.t("备份所选"), true, v -> {
-                if (busy) stop();
+                if (prefs.getBoolean("queuePaused", false) || (Backup.active.get() && !chosen.isEmpty()))
+                    startActivity(BackupService.queueIntent(this));
+                else if (Backup.active.get()) {
+                    BackupService.pause(this);
+                    transferFooter();
+                }
                 else if (chosen.isEmpty()) oneTap();
                 else confirm();
             }),
@@ -361,7 +365,7 @@ public final class LocalFiles extends Ui {
     }
 
     void ask() {
-        if (busy || asking) return;
+        if (asking) return;
         asking = true;
         PhotoLibrary.request(this);
     }
@@ -407,13 +411,20 @@ public final class LocalFiles extends Ui {
     @Override
     public void onStop() {
         paused = true;
+        if (total != null) total.removeCallbacks(poll);
         super.onStop();
     }
 
     @Override
     public void onResume() {
         super.onResume();
-        if (paused && !busy && !asking && !loading && !reviewing) {
+        if (total == null || openedSession == null || !openedSession.equals(prefs.getString("secret", null))) {
+            finish();
+            return;
+        }
+        total.removeCallbacks(poll);
+        poll.run();
+        if (paused && !asking && !loading && !reviewing && !Backup.active.get()) {
             if (photos) readPhotos();
             else if (tree != null) openFolder();
         }
@@ -421,7 +432,7 @@ public final class LocalFiles extends Ui {
     }
 
     void switchTo(boolean showPhotos) {
-        if (busy || loading || reviewing || photos == showPhotos) return;
+        if (loading || reviewing || photos == showPhotos) return;
         photos = showPhotos;
         stateFilter = filter = 0;
         query.setText("");
@@ -429,7 +440,7 @@ public final class LocalFiles extends Ui {
     }
 
     void reload() {
-        if (busy || asking || loading) return;
+        if (asking || loading) return;
         if (reviewing) {
             compareCloud();
             return;
@@ -513,7 +524,7 @@ public final class LocalFiles extends Ui {
             pad(chip, 15, 0, 15, 0);
             chip.setTag(key);
             click(chip, v -> {
-                if (busy || loading) return;
+                if (loading) return;
                 album = key;
                 styleAlbums();
                 applyFilter();
@@ -682,7 +693,7 @@ public final class LocalFiles extends Ui {
     }
 
     void sources() {
-        if (busy || loading) return;
+        if (loading) return;
         LinearLayout p = col();
         label(p, Lang.t("添加本机文件"), 21, TEXT, true, 0);
         Dialog d = sheet(p);
@@ -740,7 +751,7 @@ public final class LocalFiles extends Ui {
     @Override
     protected void onActivityResult(int mode, int code, Intent data) {
         super.onActivityResult(mode, code, data);
-        if (code != RESULT_OK || data == null || busy) return;
+        if (code != RESULT_OK || data == null) return;
         Uri uri = data.getData();
         if (mode == TREE && uri != null) {
             try {
@@ -749,6 +760,7 @@ public final class LocalFiles extends Ui {
                 prefs.edit().putString("browseTree", uri.toString()).apply();
                 if (
                     !old.isEmpty() &&
+                    !Backup.active.get() &&
                     !BackupQueue.roots(prefs).contains(old) &&
                     !BackupQueue.get(this).usesTree(old) &&
                     !old.equals(uri.toString())
@@ -980,7 +992,7 @@ public final class LocalFiles extends Ui {
     }
 
     void toggle(Entry e) {
-        if (busy || loading) return;
+        if (loading) return;
         if (chosen.remove(e.uri) == null) chosen.put(e.uri, e);
         if (reviewing && chosen.isEmpty()) review(false);
         else if (reviewing) applyFilter(false);
@@ -988,7 +1000,7 @@ public final class LocalFiles extends Ui {
     }
 
     void toggleAll() {
-        if (busy || loading) return;
+        if (loading) return;
         boolean clear = true;
         for (Entry e : visible) if (!e.directory && !chosen.containsKey(e.uri)) {
             clear = false;
@@ -1022,9 +1034,9 @@ public final class LocalFiles extends Ui {
                 break;
             }
         }
-        all.setVisibility(any && !busy ? View.VISIBLE : View.INVISIBLE);
+        all.setVisibility(any ? View.VISIBLE : View.INVISIBLE);
         all.setText(checked ? Lang.t("取消全选") : Lang.t("全选文件"));
-        if (busy) return;
+        if (transferFooter()) return;
         boolean has = !chosen.isEmpty();
         boolean waiting = checking && unresolved > 0;
         boolean ready = !waiting && !loading && !offline && !pending.isEmpty();
@@ -1150,7 +1162,7 @@ public final class LocalFiles extends Ui {
                 e.directory
                     ? null
                     : v -> {
-                        if (!busy) preview(e);
+                        preview(e);
                     }
             );
             image.setClickable(!e.directory);
@@ -1274,7 +1286,7 @@ public final class LocalFiles extends Ui {
     }
 
     void confirm() {
-        if (chosen.isEmpty() || busy || loading) return;
+        if (chosen.isEmpty() || loading) return;
         LinearLayout p = col();
         label(p, Lang.t("备份 ") + Lang.count(chosen.size(), " 个文件"), 22, TEXT, true, 0);
         label(p, Lang.t("合计 ") + amount() + "   ·   " + prefs.getString("user", ""), 14, SECOND, false, 6);
@@ -1317,14 +1329,44 @@ public final class LocalFiles extends Ui {
         add(p, button(Lang.t("继续挑选"), false, v -> d.dismiss()), 44, 8);
     }
 
-    final AtomicReference<String> progress = new AtomicReference<>("");
-    final Runnable poll = new Runnable() {
+    private long seenRevision = Backup.revision;
+    private boolean showingTransfer;
+
+    private boolean transferFooter() {
+        boolean active = Backup.active.get();
+        boolean paused = prefs.getBoolean("queuePaused", false);
+        if (!active && !paused) return false;
+        showingTransfer = true;
+        Backup worker = Backup.current;
+        if (chosen.isEmpty()) {
+            total.setText(paused ? Lang.t("已暂停") : worker == null
+                ? Lang.t("正在准备备份…") : Lang.t("备份中") + "  " + worker.counter());
+            reviewLink.setText(Lang.t("查看备份队列  ›"));
+        } else {
+            total.setText(Lang.t("已选 ") + Lang.count(chosen.size(), " 项"));
+            reviewLink.setText(Lang.t("查看已选  ›"));
+        }
+        reviewLink.setTextColor(TEAL);
+        send.setText(paused || !chosen.isEmpty() ? Lang.t("备份队列") : Lang.t("暂停全部"));
+        send.setEnabled(true);
+        send.setAlpha(1f);
+        return true;
+    }
+
+    private final Runnable poll = new Runnable() {
         public void run() {
-            if (!busy || isDestroyed()) return;
-            String s = task.stopped ? Lang.t("正在停止…") : progress.get();
-            total.setText(s.split("\n")[0]);
-            reviewLink.setText(Lang.t("可在保险库查看队列"));
-            total.postDelayed(this, 250);
+            if (isDestroyed() || isFinishing()) return;
+            if (!transferFooter() && (showingTransfer || seenRevision != Backup.revision)) {
+                showingTransfer = false;
+                if (seenRevision != Backup.revision) {
+                    String summary = prefs.getString("result", "");
+                    if (!summary.isEmpty()) msg(Lang.report(summary).split("\n")[0]);
+                }
+                seenRevision = Backup.revision;
+                if (!loading) compareCloud();
+                else refresh();
+            }
+            total.postDelayed(this, 500);
         }
     };
 
@@ -1332,7 +1374,6 @@ public final class LocalFiles extends Ui {
         if (
             !chosen.isEmpty() ||
             loading ||
-            busy ||
             (checking && unresolved > 0) ||
             offline ||
             pending.isEmpty()
@@ -1341,81 +1382,23 @@ public final class LocalFiles extends Ui {
     }
 
     void start(boolean onlyMissing) {
-        if (busy || loading || (onlyMissing ? pending : chosen.values()).isEmpty()) return;
-        if (!Backup.active.compareAndSet(false, true)) {
-            msg(Lang.t("已有备份正在运行，请稍后再试"));
-            return;
-        }
-        if (onlyMissing) for (Entry e : pending) chosen.put(e.uri, e);
-        cancelCheck();
-        busy = true;
-        task = new Backup(getApplicationContext());
+        if (loading || (onlyMissing ? pending : chosen.values()).isEmpty()) return;
         List<Backup.Item> batch = new ArrayList<>();
-        for (Entry e : chosen.values()) batch.add(e.item);
-        Set<Uri> done = new HashSet<>();
-        send.setText(Lang.t("停止"));
-        reviewLink.setTextColor(SECOND);
-        query.setEnabled(false);
-        more.setEnabled(false);
-        all.setVisibility(View.INVISIBLE);
-        progress.set(Lang.t("正在连接家庭云…"));
-        poll.run();
-        new Thread(
-            () -> {
-                String report = task.selected(batch, done, progress::set, onlyMissing);
-                runOnUiThread(() -> {
-                    if (isDestroyed()) return;
-                    busy = false;
-                    total.removeCallbacks(poll);
-                    for (Uri key : done) chosen.remove(key);
-                    if (!done.isEmpty()) setResult(RESULT_OK);
-                    more.setEnabled(true);
-                    query.setEnabled(true);
-                    if (onlyMissing && chosen.isEmpty()) {
-                        applyFilter(false);
-                        compareCloud();
-                    } else review(!chosen.isEmpty());
-                    LinearLayout p = col();
-                    label(
-                        p,
-                        chosen.isEmpty()
-                            ? Lang.t("备份完成")
-                            : Lang.t("仍有 ") + Lang.count(chosen.size(), " 项未备份"),
-                        21,
-                        TEXT,
-                        true,
-                        0
-                    );
-                    label(p, report, 14, SECOND, false, 12);
-                    if (!chosen.isEmpty()) label(
-                        p,
-                        Lang.t("未完成的文件已保留勾选，可稍后重试。"),
-                        13,
-                        TEAL,
-                        false,
-                        10
-                    );
-                    Dialog d = sheet(p);
-                    add(p, button(Lang.t("知道了"), true, v -> d.dismiss()), 48, 18);
-                });
-            },
-            "qiyun-selected"
-        ).start();
-    }
-
-    void stop() {
-        if (!busy || task.stopped) return;
-        task.pause();
-        send.setEnabled(false);
-        progress.set(Lang.t("正在停止…"));
+        for (Entry entry : onlyMissing ? pending : chosen.values()) batch.add(entry.item);
+        if (!BackupService.selected(this, batch, onlyMissing)) return;
+        chosen.clear();
+        setResult(RESULT_OK);
+        if (reviewing) {
+            reviewing = false;
+            stateFilter = filter = 0;
+            query.setText("");
+            display();
+            reload();
+        } else refresh();
     }
 
     @Override
     public void onBackPressed() {
-        if (busy) {
-            msg(Lang.t("备份进行中，可点右下角停止"));
-            return;
-        }
         if (!query.getText().toString().isEmpty()) {
             query.setText("");
             return;

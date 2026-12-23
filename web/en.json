@@ -1288,5 +1288,14 @@
   "黑白": "Mono",
   "默认写入": "Default",
   "，已有原件不会移动。": ". Existing originals will stay in place.",
-  "，查看手机备份": ", view phone backup"
+  "，查看手机备份": ", view phone backup",
+  "请先在备份队列恢复备份": "Resume your backups in Backup queue first.",
+  "无法启动后台备份，请保持应用打开并重试": "Could not start background backup. Keep the app open and try again.",
+  "备份已开始，可切换页面或应用": "Backup started. You can switch pages or apps.",
+  "栖云 · 正在备份": "Qiyun · Backing up",
+  "正在准备备份…": "Preparing backup…",
+  "查看备份队列  ›": "View backup queue  ›",
+  "备份进度": "Backup progress",
+  "栖云 4.2.3  ·  退出后将取消定期备份并释放目录授权。": "Qiyun 4.2.3 · Signing out cancels scheduled backups and releases folder access.",
+  "手动备份可切到后台继续。定期备份和自动重试仅使用非计费网络。": "Manual backups continue in the background. Scheduled backups and automatic retries use unmetered networks only."
 }

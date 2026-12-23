@@ -171,34 +171,7 @@ final class MediaActions {
         m.add(
             panel,
             m.button(Lang.t("备份到云端"), true, v -> {
-                d.dismiss();
-                if (!Backup.active.compareAndSet(false, true)) {
-                    m.msg(Lang.t("已有备份正在运行"));
-                    return;
-                }
-                Uri uri = DevicePhotos.uri(file);
-                Backup backup = new Backup(m.getApplicationContext());
-                int current = gallery.generation;
-                m.msg(Lang.t("正在备份照片…"));
-                new Thread(
-                    () -> {
-                        Set<Uri> done = new HashSet<>();
-                        String report = backup.selected(
-                            Collections.singletonList(item),
-                            done,
-                            status -> {},
-                            true
-                        );
-                        gallery.ui(current, () -> {
-                            if (done.contains(uri)) {
-                                gallery.device.markers.scan(gallery.photos);
-                                gallery.device.markers.display(file, LocalFiles.SAVED);
-                                m.msg(Lang.t("照片已备份"));
-                            } else m.msg(report);
-                        });
-                    },
-                    "qiyun-one-photo"
-                ).start();
+                if (BackupService.selected(m, Collections.singletonList(item), true)) d.dismiss();
             }),
             48,
             20

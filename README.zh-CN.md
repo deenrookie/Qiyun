@@ -9,14 +9,14 @@
 <p align="center">
   <a href="https://github.com/deenrookie/Qiyun/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/deenrookie/Qiyun?style=flat-square&color=287572&label=Qiyun"></a>
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-b96839?style=flat-square">
-  <a href="https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-android.apk"><img alt="Android 8+" src="https://img.shields.io/badge/Android-8.0%2B-287572?style=flat-square"></a>
+  <a href="https://github.com/deenrookie/Qiyun/releases/download/v4.2.3/qiyun-android.apk"><img alt="Android 8+" src="https://img.shields.io/badge/Android-8.0%2B-287572?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-34525b?style=flat-square"></a>
 </p>
 <p align="center">
   <a href="#start">快速使用</a> &nbsp; / &nbsp;
   <a href="#tour">操作录屏</a> &nbsp; / &nbsp;
   <a href="#compare">产品对比</a> &nbsp; / &nbsp;
-  <a href="https://github.com/deenrookie/Qiyun/releases/latest">全部下载</a>
+  <a href="#快速使用">全部下载</a>
 </p>
 
 栖云是一个可以在电脑、NAS 或 Linux 路由器上运行的家庭文件库。用安卓手机备份相册和文件夹，在浏览器里按日期翻照片、播放视频、和家人一起整理相册。服务端用 Rust 编写，内置网页和 SQLite，基础功能无需另装数据库或容器。
@@ -34,18 +34,18 @@
 
 ## 快速使用
 
-选择一个服务端。需要手机自动备份时，再安装 Android 应用。
+选择一个 4.2.2 服务端。需要手机自动备份时，再安装 Android 应用。
 
-| 设备 | 下载 4.2.2 | 启动方式 |
+| 设备 | 下载 | 启动方式 |
 | --- | --- | --- |
 | Windows 10 / 11 | [x64 · ZIP](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-4.2.2-windows-x64.zip) | `Start.cmd` |
 | Linux / NAS | [x86_64 + ARM64 · tar.gz](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-4.2.2-linux.tar.gz) | `qiyun-amd64` / `qiyun-arm64` |
 | Linux / OpenWrt | [ARM64](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-4.2.2-router-arm64.tar.gz) · [x86_64](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-4.2.2-router-amd64.tar.gz) | `run-router` |
-| Android 8.0+ | [APK](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-android.apk) | 扫码或输入完整服务地址 |
+| Android 8.0+ | [APK · 4.2.3](https://github.com/deenrookie/Qiyun/releases/download/v4.2.3/qiyun-android.apk) | 扫码或输入完整服务地址 |
 | iPhone / iPad · iOS 17+ | [原生客户端预览版](ios/README.md#中文) · [自动构建](https://github.com/deenrookie/Qiyun/actions/workflows/ios.yml) | 真机需用 Xcode 签名，模拟器可用构建产物 |
 | iOS / macOS / 其他设备 | 浏览器 | 打开服务端显示的网址 |
 
-[SHA-256](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/SHA256SUMS.txt) · [版本说明](https://github.com/deenrookie/Qiyun/releases/tag/v4.2.2)
+[Android SHA-256](https://github.com/deenrookie/Qiyun/releases/download/v4.2.3/SHA256SUMS.txt) · [安卓更新说明](https://github.com/deenrookie/Qiyun/releases/tag/v4.2.3) · [服务端校验和](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/SHA256SUMS.txt) · [服务端版本说明](https://github.com/deenrookie/Qiyun/releases/tag/v4.2.2)
 
 ### 在 Windows 上启动
 

@@ -181,12 +181,7 @@ final class BackupSettings {
             tasks();
             return;
         }
-        if (!Backup.active.compareAndSet(false, true)) {
-            m.msg(Lang.t("备份正在进行"));
-            return;
-        }
-        Backup task = new Backup(m.getApplicationContext());
-        new Thread(() -> task.execute(true, true, false), "qiyun-trees").start();
+        BackupService.runQueue(m, true);
         m.sync();
     }
 
@@ -219,21 +214,7 @@ final class BackupSettings {
                     Periodic.recover(m);
                     return;
                 }
-                Context ctx = m.getApplicationContext();
-                if (!Backup.active.compareAndSet(false, true)) return;
-                new Thread(
-                    () -> {
-                        boolean first = Periodic.pending(ctx, false);
-                        new Backup(ctx).execute(!first, false, false);
-                        if (
-                            first &&
-                            Periodic.pending(ctx, true) &&
-                            !prefs.getBoolean("queuePaused", false) &&
-                            Backup.active.compareAndSet(false, true)
-                        ) new Backup(ctx).execute(true, false, false);
-                    },
-                    "qiyun-retry"
-                ).start();
+                BackupService.runQueue(m, false);
             }),
             48,
             14
@@ -241,9 +222,7 @@ final class BackupSettings {
         TextView pause = m.add(
             panel,
             m.button(Lang.t("暂停全部"), false, v -> {
-                prefs.edit().putBoolean("queuePaused", true).apply();
-                Backup.requestPause();
-                Periodic.cancel(m);
+                BackupService.pause(m);
             }),
             44,
             8

@@ -161,6 +161,15 @@ final class BackupQueue extends SQLiteOpenHelper {
         );
     }
 
+    int remaining(boolean folders, String batch) {
+        if (batch == null) return count((folders ? "origin<>''" : "origin=''") + " AND paused=0");
+        return (int) android.database.DatabaseUtils.longForQuery(
+            getReadableDatabase(),
+            "SELECT count(*) FROM queue WHERE origin='' AND paused=0 AND batch=?",
+            new String[] { batch }
+        );
+    }
+
     int count() {
         return count("1");
     }
