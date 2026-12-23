@@ -10,6 +10,7 @@ mod native;
 mod ops;
 mod pair;
 mod scan;
+mod storage;
 mod stories;
 mod studio;
 mod vision;
@@ -51,17 +52,7 @@ struct App {
     passwords: Arc<Semaphore>,
     images: Arc<Semaphore>,
     transfers: Arc<Semaphore>,
-}
-impl App {
-    fn db(&self) -> Result<Connection> {
-        let c = Connection::open(self.root.join("index.db"))?;
-        c.busy_timeout(std::time::Duration::from_secs(15))?;
-        c.execute_batch("PRAGMA foreign_keys=ON;")?;
-        if router_mode() {
-            c.execute_batch("PRAGMA cache_size=-512; PRAGMA mmap_size=0; PRAGMA temp_store=FILE;")?;
-        }
-        Ok(c)
-    }
+    storage: Arc<storage::Storage>,
 }
 fn now() -> i64 {
     SystemTime::now()
@@ -244,10 +235,20 @@ fn api_sync(app: App, h: HeaderMap, v: Value) -> Result<Response> {
     }
     let user = auth(&c, &h)?;
     let u = user.id;
-    let _ = c.execute(
-        "UPDATE seen SET last=? WHERE sid=? AND last<?",
-        params![now(), user.sid, now() - 60],
-    );
+    // Avoid a writer reservation on every read, even for zero-row updates.
+    let seen = now();
+    if c.has(
+        "SELECT 1 FROM seen WHERE sid=? AND last<?",
+        params![user.sid, seen - 60],
+    )? {
+        // A stale activity timestamp can wait for the next request.
+        c.busy_timeout(std::time::Duration::ZERO)?;
+        let _ = c.execute(
+            "UPDATE seen SET last=? WHERE sid=? AND last<?",
+            params![seen, user.sid, seen - 60],
+        );
+        c.busy_timeout(std::time::Duration::from_secs(15))?;
+    }
     if router_mode() {
         let heavy = matches!(
             action,
@@ -385,6 +386,7 @@ fn api_sync(app: App, h: HeaderMap, v: Value) -> Result<Response> {
             | "summary"
             | "status"
             | "begin"
+            | "finish"
     ) {
         studio::event(&c, u, action)
     }
@@ -394,7 +396,10 @@ async fn api(State(app): State<App>, h: HeaderMap, Json(v): Json<Value>) -> Resp
     if !h.contains_key("x-qiyun") {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let pool = if matches!(
+    let upload = matches!(strval(&v, "action"), "begin" | "finish" | "cancel");
+    let pool = if upload {
+        &app.storage.requests
+    } else if matches!(
         strval(&v, "action"),
         "login" | "pairLogin" | "password" | "createUser"
     ) {
@@ -409,8 +414,13 @@ async fn api(State(app): State<App>, h: HeaderMap, Json(v): Json<Value>) -> Resp
         )
             .into_response();
     };
+    let disk = if upload {
+        Some(app.storage.write().await)
+    } else {
+        None
+    };
     tokio::task::spawn_blocking(move || {
-        let _guard = permit;
+        let _guard = (permit, disk);
         api_sync(app, h, v).unwrap_or_else(error)
     })
     .await
@@ -604,6 +614,7 @@ async fn run_server() -> Result<()> {
         vision::monitor(state.clone());
     }
     batch::worker(state.clone());
+    storage::checkpoints(state.clone());
     let app = Router::new()
         .route("/batch", put(batch::upload))
         .route(

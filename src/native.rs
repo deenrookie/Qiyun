@@ -431,12 +431,17 @@ impl Moves {
         drop(f);
         rename(&tmp, &log)?;
         sync_dir(&dir)?;
+        #[cfg(test)]
+        crash_tests::interrupt("intent");
+        app.storage.reap(&tx)?;
         tx.execute("INSERT INTO fs_commits VALUES(?)", [&nonce])?;
         let mut done = 0;
         let result = (|| -> Result<()> {
             let mut dirs = HashSet::new();
             for step in &self.0 {
                 step.apply(app, false)?;
+                #[cfg(test)]
+                crash_tests::interrupt("first-rename");
                 done += 1;
                 if batch {
                     let base = app.pool(&step.pool)?;
@@ -454,7 +459,11 @@ impl Moves {
             for dir in dirs {
                 sync_dir(&dir)?;
             }
+            #[cfg(test)]
+            crash_tests::interrupt("directories");
             tx.commit()?;
+            #[cfg(test)]
+            crash_tests::interrupt("committed");
             Ok(())
         })();
         if let Err(e) = result {
@@ -466,15 +475,18 @@ impl Moves {
             sync_dir(&dir)?;
             return Err(e);
         }
-        if fs::remove_file(&log).is_ok()
-            && sync_dir(&dir).is_ok()
-            && let Ok(c) = app.db()
-        {
-            let _ = c.execute("DELETE FROM fs_commits WHERE id=?", [nonce]);
+        if fs::remove_file(&log).is_ok() && sync_dir(&dir).is_ok() {
+            app.storage.retire(nonce);
+            #[cfg(test)]
+            crash_tests::interrupt("retired");
         }
         Ok(())
     }
 }
+#[cfg(test)]
+#[path = "storage_crash.rs"]
+mod crash_tests;
+
 pub fn recover(app: &App, c: &Connection) -> Result<()> {
     let dir = app.root.join("journal");
     for entry in fs::read_dir(&dir)? {
@@ -520,6 +532,7 @@ pub fn open(base: &FsPath) -> Result<(App, Vec<fs::File>)> {
         plain(&meta.join("index.db"))?;
     }
     let state = App {
+        storage: Arc::new(storage::Storage::new()),
         pools: Arc::new(pools),
         root: base.join(".qiyun"),
         passwords: Arc::new(Semaphore::new(if router_mode() { 1 } else { 2 })),

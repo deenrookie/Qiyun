@@ -146,13 +146,13 @@ pub async fn upload(
     let permit = slot.expect("permanent upload semaphore");
     let result =
         tokio::time::timeout(Duration::from_secs(180), receive(&app, &headers, body)).await;
-    let (owner, pool, items, stage) = match result {
+    let (owner, pool, items, stage, disk) = match result {
         Ok(Ok(batch)) => batch,
         Ok(Err(e)) => return error(e),
         Err(_) => return StatusCode::REQUEST_TIMEOUT.into_response(),
     };
     tokio::task::spawn_blocking(move || {
-        let _hold = permit;
+        let _hold = (permit, disk);
         commit(&app, &headers, owner, pool, items, stage)
     })
     .await
@@ -166,7 +166,13 @@ async fn receive(
     app: &App,
     h: &HeaderMap,
     body: axum::body::Body,
-) -> Result<(i64, String, Vec<Entry>, Staging)> {
+) -> Result<(
+    i64,
+    String,
+    Vec<Entry>,
+    Staging,
+    tokio::sync::OwnedSemaphorePermit,
+)> {
     let state = app.clone();
     let headers = h.clone();
     let (owner, pool) = tokio::task::spawn_blocking(move || -> Result<_> {
@@ -219,6 +225,7 @@ async fn receive(
                 .await
                 .map_err(|_| Client("上传数据不完整"))?;
             hash.update(&block[..n]);
+            let _disk = app.storage.write().await;
             file.write_all(&block[..n]).await?;
             left -= n;
         }
@@ -237,12 +244,13 @@ async fn receive(
     );
     // The filesystem can coalesce commits. Every original must still be
     // durable before we take the database write lock or journal a rename.
+    let disk = app.storage.write().await;
     stream::iter(staged_files)
         .map(|file| async move { file.sync_all().await })
         .buffer_unordered(4)
         .try_collect::<Vec<_>>()
         .await?;
-    Ok((owner, pool, items, stage))
+    Ok((owner, pool, items, stage, disk))
 }
 
 fn commit(
@@ -346,7 +354,7 @@ fn commit(
         }
         return Err(err);
     }
-    WAKE.notify_one();
+    wake();
     Ok(Json(json!({"items":receipts,"commitMs":clock.elapsed().as_millis()})).into_response())
 }
 
@@ -416,13 +424,21 @@ fn index_some(app: &App, after: i64) -> Result<Option<i64>> {
     tx.commit()?;
     Ok(Some(last))
 }
+pub fn wake() {
+    WAKE.notify_one();
+}
 pub fn worker(app: App) {
     tokio::spawn(async move {
         let mut cursor = 0;
         loop {
-            tokio::time::sleep(Duration::from_millis(if router_mode() { 500 } else { 120 })).await;
             let state = app.clone();
-            match tokio::task::spawn_blocking(move || index_some(&state, cursor)).await {
+            let disk = app.storage.index_turn().await;
+            match tokio::task::spawn_blocking(move || {
+                let _slot = disk;
+                index_some(&state, cursor)
+            })
+            .await
+            {
                 Ok(Ok(Some(last))) => {
                     cursor = last;
                     continue;

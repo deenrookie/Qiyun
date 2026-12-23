@@ -1,6 +1,6 @@
 use super::*;
 use rusqlite::TransactionBehavior::Immediate;
-use std::io::{Read, Write};
+use std::io::Read;
 
 use native::valid;
 fn folder(c: &Connection, u: i64, id: &str) -> Result<()> {
@@ -321,10 +321,12 @@ pub async fn chunk(
     }
     // Acquire before buffering the request body. Keep the permit through the disk write.
     use axum::extract::FromRequest;
-    static UPLOADS: Semaphore = Semaphore::const_new(2);
-    let permit = if router_mode() {
-        match tokio::time::timeout(std::time::Duration::from_secs(12), UPLOADS.acquire()).await {
-            Ok(Ok(slot)) => Some(slot),
+    static ROUTER: Semaphore = Semaphore::const_new(2);
+    static FULL: Semaphore = Semaphore::const_new(8);
+    let uploads = if router_mode() { &ROUTER } else { &FULL };
+    let permit =
+        match tokio::time::timeout(std::time::Duration::from_secs(12), uploads.acquire()).await {
+            Ok(Ok(slot)) => slot,
             _ => {
                 return (
                     StatusCode::TOO_MANY_REQUESTS,
@@ -332,39 +334,40 @@ pub async fn chunk(
                 )
                     .into_response();
             }
-        }
-    } else {
-        None
-    };
+        };
     let b = match Bytes::from_request(req, &app).await {
         Ok(data) => data,
         Err(e) => return e.into_response(),
     };
+    let disk = app.storage.write().await;
     tokio::task::spawn_blocking(move || -> Result<Json<Value>> {
-        let _slot = permit;
-        let mut c = app.db()?;
+        let _slot = (permit, disk);
+        let c = app.db()?;
         let uid = auth(&c, &h)?.id;
-        let tx = c.transaction_with_behavior(Immediate)?;
-        let size: i64 = tx
+        let mut slot = app.storage.stream(&id)?;
+        let (size, has_checksum): (u64, bool) = c
             .query_row(
-                "SELECT size FROM files WHERE uid=? AND id=? AND ready=0",
+                "SELECT size,coalesce(expected,'')<>'' FROM files WHERE uid=? AND id=? AND ready=0",
                 params![uid, id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?
             .ok_or(Client("上传任务不存在"))?;
-        let start = offset(&app, &tx, &id)?;
         ensure!(
-            start == p.offset && !b.is_empty() && start + b.len() as u64 <= size as u64,
+            !b.is_empty()
+                && p.offset
+                    .checked_add(b.len() as u64)
+                    .is_some_and(|end| end <= size),
             Client("分块位置或长度错误")
         );
-        let mut out = fs::OpenOptions::new()
+        let path = app.blob(&c, &id)?;
+        let file = fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(app.blob(&tx, &id)?)?;
-        out.write_all(&b)?;
-        tx.commit()?;
-        Ok(Json(json!({"offset":start+b.len() as u64})))
+            .open(&path)?;
+        let end =
+            storage::Rolling::append(&mut slot, &id, file, &path, &b, p.offset, has_checksum)?;
+        Ok(Json(json!({"offset":end})))
     })
     .await
     .map_err(anyhow::Error::from)
@@ -378,40 +381,67 @@ pub struct Position {
 }
 
 fn finish(app: &App, c: &mut Connection, u: i64, id: &str) -> Result<Value> {
-    let tx = c.transaction_with_behavior(Immediate)?;
-    let (size,expected,done,hash)=tx.query_row("SELECT size,coalesce(expected,''),ready,hash FROM files WHERE uid=? AND id=? AND kind<>'folder' AND trash=0 AND ready<>2",params![u,id],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,bool>(2)?,r.get::<_,Option<String>>(3)?))).optional()?.ok_or(Client("上传不存在"))?;
+    // The upload stripe serializes append, finish and cancellation. No SQLite
+    // write lock is held while waiting on storage or verifying a resumed file.
+    let mut slot = app.storage.stream(id)?;
+    let (size,expected,done,hash)=c.query_row("SELECT size,coalesce(expected,''),ready,hash FROM files WHERE uid=? AND id=? AND kind<>'folder' AND trash=0 AND ready<>2",params![u,id],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?,r.get::<_,bool>(2)?,r.get::<_,Option<String>>(3)?))).optional()?.ok_or(Client("上传不存在"))?;
     if done {
         return Ok(json!({"sha256":hash}));
     }
-    ensure!(offset(app, &tx, id)? == size as u64, Client("文件尚未传完"));
+    let path = app.blob(c, id)?;
     let file = fs::OpenOptions::new()
-        .create(true)
+        .create(size == 0)
         .truncate(false)
         .read(true)
         .write(true)
-        .open(app.blob(&tx, id)?)?;
+        .open(&path)
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                Client("文件尚未传完").into()
+            } else {
+                anyhow::Error::from(e)
+            }
+        })?;
+    let stamp = storage::Stamp::read(file.metadata()?)?;
+    ensure!(stamp.len == size, Client("文件尚未传完"));
     file.sync_all()?;
-    let actual = checksum(file)?;
+    let cached = slot.take().and_then(|s| s.complete(id, &stamp));
+    let actual = match cached {
+        Some(digest) if !expected.is_empty() => {
+            drop(file);
+            digest
+        }
+        _ => checksum(file)?,
+    };
     if !expected.is_empty() && expected != actual {
-        drop(tx);
+        drop(slot);
         dispatch(app, c, u, &json!({"action":"cancel","id":id}))?;
         bail!(Client("内容校验失败，请重新上传"))
     }
+    let tx = c.transaction_with_behavior(Immediate)?;
+    ensure!(tx.has("SELECT 1 FROM files WHERE id=? AND uid=? AND size=? AND ready=0 AND trash=0 AND coalesce(expected,'')=?",
+        params![id,u,size,expected])? && app.blob(&tx,id)? == path && storage::Stamp::read(fs::metadata(&path)?)? == stamp,
+        Client("上传已取消"));
     let old = native::location(&tx, id)?;
-    ensure!(
-        tx.execute(
-            "UPDATE files SET ready=1,hash=?,created=? WHERE id=? AND trash=0",
-            params![actual, now(), id]
-        )? > 0,
-        Client("上传已取消")
-    );
+    tx.execute(
+        "UPDATE files SET ready=1,hash=?,created=? WHERE id=?",
+        params![actual, now(), id],
+    )?;
+    let photo = tx.has("SELECT 1 FROM files WHERE id=? AND kind='image'", [id])?;
+    if photo && router_mode() {
+        tx.execute("INSERT INTO batch_index(file) VALUES(?)", [id])?;
+    }
+    studio::event(&tx, u, "finish");
     let mut moves = native::Moves::default();
     moves.plan(app, &tx, id, old)?;
     moves.commit(app, tx)?;
-    if c.has("SELECT 1 FROM files WHERE id=? AND kind='image'", [id])?
-        && let Err(e) = studio::index(app, c, id)
-    {
-        eprintln!("EXIF: {e}")
+    drop(slot);
+    if photo {
+        if router_mode() {
+            batch::wake();
+        } else if let Err(e) = studio::index(app, c, id) {
+            eprintln!("EXIF: {e}")
+        }
     }
     Ok(json!({"sha256":actual}))
 }
@@ -587,6 +617,18 @@ pub fn dispatch(app: &App, c: &mut Connection, u: i64, v: &Value) -> Result<Valu
         "calendar" => return calendar(c, u, v),
         "verifiedCopies" => return verified_copies(app, c, u, v),
         "finish" => return finish(app, c, u, id),
+        "status" => {
+            let tx = c.transaction()?;
+            let ready: bool = tx
+                .query_row(
+                    "SELECT ready FROM files WHERE uid=? AND id=? AND ready<>2",
+                    params![u, id],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .ok_or(Client("找不到项目或无权限"))?;
+            return Ok(json!({"offset":offset(app,&tx,id)?,"done":ready}));
+        }
         "pending" => {
             let mut q=c.prepare("SELECT id,name,size,created FROM files WHERE uid=? AND ready=0 ORDER BY created DESC")?;
             let rows=q.query_map([u],|r|Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"size":r.get::<_,i64>(2)?,"created":r.get::<_,i64>(3)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -594,6 +636,11 @@ pub fn dispatch(app: &App, c: &mut Connection, u: i64, v: &Value) -> Result<Valu
         }
         _ => (),
     }
+    let _cancel = if a == "cancel" {
+        Some(app.storage.stream(id)?)
+    } else {
+        None
+    };
     let tx = c.transaction_with_behavior(Immediate)?;
     let mut moves = native::Moves::default();
     let out = match a {
@@ -619,9 +666,6 @@ pub fn dispatch(app: &App, c: &mut Connection, u: i64, v: &Value) -> Result<Valu
                 )
                 .optional()?
                 .ok_or(Client("找不到项目或无权限"))?;
-            if a == "status" {
-                return Ok(json!({"offset":offset(app,&tx,id)?,"done":ready}));
-            }
             ensure!(
                 ready == (a != "cancel") && (deleted > 0) == matches!(a, "restore" | "purge"),
                 Client("文件状态已变化，请刷新")

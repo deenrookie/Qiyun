@@ -249,7 +249,7 @@ fn build(app: &App, id: &str, mode: &str, source: &PathBuf, path: &PathBuf) -> R
     let result = (|| -> Result<()> {
         convert(mode, source, &tmp)?;
         ensure!(
-            cache(app, &app.db()?, id, mode)? == *path,
+            cache(app, &*app.db()?, id, mode)? == *path,
             Client("原件已变化，请刷新")
         );
         if !path.exists() {
@@ -332,7 +332,7 @@ pub async fn deliver(
     let guard = app.images.clone().acquire_owned().await.unwrap();
     let task = tokio::task::spawn_blocking(move || -> Result<PathBuf> {
         let _guard = guard;
-        let path = cache(&app, &app.db()?, &id, &mode)?;
+        let path = cache(&app, &*app.db()?, &id, &mode)?;
         if !path.is_file() {
             ensure!(!movie, Client("请先完成转码"));
             build(&app, &id, &mode, &source, &path)?;
