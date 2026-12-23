@@ -66,6 +66,7 @@ struct Vault: View {
 
 struct QueuePanel: View {
     @EnvironmentObject var backup: Backup
+    @State private var page = 0
     var body: some View {
         List {
             Section {
@@ -77,8 +78,8 @@ struct QueuePanel: View {
                     Button(L("停止核对原件", "Stop verifying originals")) { backup.stopChecking() }
                 }
                 if !backup.pending.isEmpty {
-                    if backup.connecting {
-                        ProgressView(L("正在核对云端记录", "Checking cloud copies"))
+                    if backup.pausing || backup.connecting {
+                        ProgressView(backup.transferLabel)
                     } else if backup.running {
                         ProgressView(value: backup.overallProgress)
                         Text(backup.transferLabel).font(.caption.monospacedDigit())
@@ -88,9 +89,11 @@ struct QueuePanel: View {
                         Text("\(backup.processed) / \(backup.processed + backup.pending.count)")
                             .font(.caption.monospacedDigit())
                     }
-                    if backup.running && !backup.rate.isEmpty { Text(backup.rate).font(.caption.monospacedDigit()) }
-                    Button(backup.running ? L("暂停备份", "Pause") : L("继续备份", "Resume")) {
-                        if backup.running { backup.pause() } else { backup.resume() }
+                    if !backup.pausing {
+                        if backup.running && !backup.rate.isEmpty { Text(backup.rate).font(.caption.monospacedDigit()) }
+                        Button(backup.running ? L("暂停备份", "Pause") : L("继续备份", "Resume")) {
+                            if backup.running { backup.pause() } else { backup.resume() }
+                        }.buttonStyle(.borderless).accessibilityIdentifier("backupPauseResume")
                     }
                 }
                 Text(L("本次已处理 ", "Processed this session ") + "\(backup.completed)").monospacedDigit()
@@ -98,16 +101,26 @@ struct QueuePanel: View {
                 Text(L("系统可能暂缓后台传输。再次打开栖云会从已确认的分块继续。", "iOS may defer transfers. Reopen Qiyun to resume from the last confirmed chunk."))
             }
             Section("\(backup.pending.count)" + L(" 项待处理", " pending")) {
-                ForEach(backup.pending) { item in
+                if backup.book.pageCount > 1 {
+                    HStack {
+                        Button(L("上一页", "Previous")) { page -= 1 }.disabled(page == 0)
+                        Spacer()
+                        Text("\(min(page + 1, backup.book.pageCount)) / \(backup.book.pageCount)").monospacedDigit()
+                        Spacer()
+                        Button(L("下一页", "Next")) { page += 1 }.disabled(page + 1 >= backup.book.pageCount)
+                    }.buttonStyle(.borderless).font(.subheadline)
+                }
+                ForEach(backup.book.page(page)) { item in
                     Label(item.name, systemImage: item.asset == nil ? "doc" : "photo")
                         .swipeActions {
-                            if !backup.running {
+                            if !backup.running && !backup.pausing {
                                 Button(L("移出队列", "Remove"), role: .destructive) { backup.remove(item) }
                             }
                         }
                 }
             }
-        }.navigationTitle(L("备份队列", "Backup queue")).scrollContentBackground(.hidden).background(Color.paper)
+        }.onChange(of: backup.book.pageCount) { page = min(page, backup.book.pageCount - 1) }
+        .navigationTitle(L("备份队列", "Backup queue")).scrollContentBackground(.hidden).background(Color.paper)
     }
 }
 

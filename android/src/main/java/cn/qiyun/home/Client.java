@@ -47,10 +47,13 @@ final class Client {
     final String base;
     String token;
     private Boolean batchSupport;
+    JSONObject covers;
 
     boolean supportsBatch() throws Exception {
         if (batchSupport == null) {
-            batchSupport = call(new JSONObject().put("action", "me")).optBoolean("batchV1");
+            JSONObject profile = call(new JSONObject().put("action", "me"));
+            batchSupport = profile.optBoolean("batchV1");
+            covers = profile.optJSONObject("thumbnails");
         }
         return batchSupport;
     }
@@ -95,8 +98,9 @@ final class Client {
         HttpURLConnection conn = (HttpURLConnection) new URL(base + path).openConnection();
         try {
             conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(api && token == null ? 15000 : 180000);
+            boolean optional = path.equals("/thumb-batch");
+            conn.setConnectTimeout(optional ? 2500 : 10000);
+            conn.setReadTimeout(optional ? 5000 : api && token == null ? 15000 : 180000);
             conn.setRequestMethod(api ? "POST" : "PUT");
             conn.setRequestProperty("X-Qiyun", "1");
             conn.setRequestProperty("Content-Type", api ? "application/json" : "application/octet-stream");

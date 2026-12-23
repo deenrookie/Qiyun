@@ -354,6 +354,7 @@ fn commit(
         }
         return Err(err);
     }
+    for r in &receipts { app.covers.enqueue(strval(r,"id")); }
     wake();
     Ok(Json(json!({"items":receipts,"commitMs":clock.elapsed().as_millis()})).into_response())
 }

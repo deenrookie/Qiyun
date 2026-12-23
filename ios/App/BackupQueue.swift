@@ -15,6 +15,14 @@ struct ReceiptBook: Codable {
     var pending: [Pending] = []
     var uploaded: [String: String] = [:]
     var paused = false
+
+    // Bound SwiftUI List identity work even when thousands of jobs change at once.
+    static let pageSize = 100
+    var pageCount: Int { max(1, (pending.count + Self.pageSize - 1) / Self.pageSize) }
+    func page(_ number: Int) -> ArraySlice<Pending> {
+        let offset = min(max(0, number), pageCount - 1) * Self.pageSize
+        return pending.dropFirst(offset).prefix(Self.pageSize)
+    }
     static func key(_ item: Pending) -> String { "\(item.asset ?? "")|\(item.version)|\(item.paired)" }
 }
 

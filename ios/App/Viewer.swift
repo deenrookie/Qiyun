@@ -69,11 +69,14 @@ struct Activity: UIViewControllerRepresentable {
     func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
 }
 
+private struct MissingCover: Error {}
+
 extension Cloud {
-    func image(_ id: String, original: Bool) async throws -> UIImage {
+    func image(_ id: String, original: Bool, preview: Bool = false) async throws -> UIImage {
         guard id.isKey else { throw Problem.invalid }
-        let req = request((original ? "file/" : "thumb/") + id)
+        let req = request((preview ? "preview/" : original ? "file/" : "thumb/") + id)
         let (file, response) = try await Self.session.download(for: req)
+        if !original, (response as? HTTPURLResponse)?.statusCode == 415 { throw MissingCover() }
         try Self.validate(response)
         guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
               let bitmap = CGImageSourceCreateThumbnailAtIndex(source, 0, [
@@ -101,9 +104,11 @@ struct Thumbnail: View {
     var local = false
     var video = false
     var full = false
+    var hash: String? = nil
+    var preferPreview = false
     @State private var image: UIImage?
     @State private var failed = false
-    private var key: String { "\(local)-\(full)-\(id)" }
+    private var key: String { "\(local)-\(full)-\(id)-\(hash ?? "")" }
     var body: some View {
         GeometryReader { geo in
             ZStack {
@@ -114,15 +119,31 @@ struct Thumbnail: View {
                 } else if full { ProgressView().tint(.white) }
             }.frame(width: geo.size.width, height: geo.size.height).clipped()
         }
-        .task(id: key) {
+        .task(id: key + "-\(hub.refresh)-\(hub.capacity?.thumbnails?.v ?? 0)-\(preferPreview)") {
             let cacheKey = key as NSString
             failed = false
-            image = hub.cache.object(forKey: cacheKey)
-            if image != nil { return }
+            if !full {
+                image = hub.cache.object(forKey: cacheKey)
+                if image != nil { return }
+            }
             do {
                 let result: UIImage
                 if local { result = try await Library.image(id, width: full ? 4096 : 540) }
-                else { result = try await hub.cloud.image(id, original: full) }
+                else if full && preferPreview && hub.capacity?.thumbnails?.preview == true,
+                        let preview = try? await hub.cloud.image(id, original: true, preview: true) {
+                    result = preview
+                } else {
+                    try Task.checkCancellation()
+                    do { result = try await hub.cloud.image(id, original: full) }
+                    catch is MissingCover {
+                        guard hub.capacity?.thumbnails?.v == 1, let hash, hash.isKey,
+                              let backup = hub.ledgerOwner,
+                              let data = await hub.coverRepair.recover(cloud: hub.cloud, id: id, hash: hash,
+                                                                       receipts: backup.book.uploaded, version: backup.revision),
+                              let bitmap = UIImage(data: data) else { throw Problem.invalid }
+                        result = bitmap
+                    }
+                }
                 try Task.checkCancellation()
                 if !full { hub.cache.setObject(result, forKey: cacheKey, cost: Int(result.size.width * result.size.height * 4)) }
                 image = result
@@ -166,7 +187,9 @@ struct Viewer: View {
         ZStack {
             Color.black.ignoresSafeArea()
             if still {
-                Thumbnail(id: row.id, local: row.local, full: true)
+                Thumbnail(id: row.id, local: row.local, full: true,
+                          preferPreview: zoom == 1 && row.size > 524288 &&
+                            ["jpg","jpeg","webp","png","bmp"].contains((row.name as NSString).pathExtension.lowercased()))
                     .id(row.id).scaleEffect(max(1, zoom * pinch))
                     .offset(zoom > 1 ? pan : translation)
                     .contentShape(Rectangle())

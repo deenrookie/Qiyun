@@ -5,9 +5,9 @@ import hashlib, io, json, os, shutil, subprocess, tarfile, zipfile
 base = Path(__file__).resolve().parents[1]
 os.chdir(base)
 dist = Path("dist")
-release = Path("release/4.2.2")
+release = Path("release/4.2.5")
 release.mkdir(exist_ok=True,parents=True)
-version = "qiyun-4.2.2"
+version = "qiyun-4.2.5"
 def files(*dirs):
     return {p.as_posix():p.read_bytes() for d in dirs for p in Path(d).rglob("*")
             if p.is_file() and not p.is_symlink() and not {".qiyun-tools","__pycache__", ".gradle", "build"}.intersection(p.parts)
@@ -75,10 +75,9 @@ with tarfile.open(lin,"w:gz") as t:
         t.addfile(info,io.BytesIO(value))
 with tarfile.open(lin) as t:
     assert all(t.extractfile(k).read()==b for k,b in linux.items())
-source=files("brand","android","deploy","scripts","src","web","docs","tests",".cargo")
-source["web/en.json"]=Path("web/en.json").read_bytes()
-for key in ["build.rs","Cargo.lock","Cargo.toml","package.json","package-lock.json",".gitignore",".gitattributes","README.md","README.zh-CN.md","LICENSE","NOTICE.md"]:
-    source[key]=Path(key).read_bytes()
+# Only include version-controlled sources, including the iOS project and its workflow.
+tracked = subprocess.check_output(["git", "ls-files", "-z"]).decode("utf8").split("\0")
+source = {key:Path(key).read_bytes() for key in tracked if key and Path(key).is_file() and not Path(key).is_symlink()}
 src=archive("source",source)
 apk=release/"qiyun-android.apk"
 shutil.copyfile(dist/apk.name,apk)
@@ -99,7 +98,7 @@ def router_archive(arch):
     target=release/(version+"-router-"+arch+".tar.gz")
     payload={"qiyun":linux["qiyun-"+arch],"openwrt-init":linux["openwrt-init"],
              "run-router":Path("deploy/run-router").read_bytes().replace(b"\r\n",b"\n"),
-             "README.md":common["docs/路由器轻量部署.md"],"LICENSE":common["LICENSE"],"THIRD-PARTY.txt":common["THIRD-PARTY.txt"]}
+             "README.md":common["docs/路由器轻量部署.md"],"自适应媒体处理.md":common["docs/自适应媒体处理.md"],"LICENSE":common["LICENSE"],"THIRD-PARTY.txt":common["THIRD-PARTY.txt"]}
     with tarfile.open(target,"w:gz") as t:
         for key,data in payload.items():
             info=tarfile.TarInfo(key)

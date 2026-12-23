@@ -171,7 +171,7 @@ pub async fn read(
             derivative::deliver(app, id, "display".into(), path, req).await
         }
         "file" => media::serve(name, path, req).await,
-        "thumb" => media::preview(app, id, name, path, req).await,
+        "thumb" => covers::respond(app, id, req, true, false).await,
         _ => StatusCode::NOT_FOUND.into_response(),
     }
 }

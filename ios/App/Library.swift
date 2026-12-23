@@ -97,13 +97,30 @@ enum Library {
     static func digest(_ file: URL) async throws -> Fingerprint { try fingerprint(file) }
 
     static func export(_ item: Pending, to url: URL) async throws {
-        guard let id = item.asset, let resource = resources(try asset(id)).first(where: {
-            $0.originalFilename == item.name && ($0.type == .pairedVideo) == item.paired
-        }) else { throw Problem(L("原件已变化，请重新选择", "Original changed. Select it again.")) }
+        try Task.checkCancellation()
         try? FileManager.default.removeItem(at: url)
-        let options = PHAssetResourceRequestOptions()
-        options.isNetworkAccessAllowed = true
-        try await PHAssetResourceManager.default().writeData(for: resource, toFile: url, options: options)
+        let writer = try OriginalExport(to: url)
+        do {
+            try await writer.run { sink in
+                guard let id = item.asset, let resource = resources(try asset(id)).first(where: {
+                    $0.originalFilename == item.name && ($0.type == .pairedVideo) == item.paired
+                }) else { throw Problem(L("原件已变化，请重新选择", "Original changed. Select it again.")) }
+                let options = PHAssetResourceRequestOptions()
+                options.isNetworkAccessAllowed = true
+                options.progressHandler = { sink.advanced(to: $0) }
+                let request = PHAssetResourceManager.default().requestData(for: resource, options: options,
+                    dataReceivedHandler: { sink.append($0) }, completionHandler: { sink.finish($0) })
+                return { PHAssetResourceManager.default().cancelDataRequest(request) }
+            }
+            try Task.checkCancellation()
+        } catch {
+            try? FileManager.default.removeItem(at: url)
+            if (error as? URLError)?.code == .timedOut {
+                throw Problem(L("读取相册原件超时，队列已保留。请检查 iCloud 和网络后继续。",
+                                "Photo read timed out. Queue saved. Check iCloud and your network, then resume."))
+            }
+            throw error
+        }
     }
 
     static func copy(_ url: URL, into dir: URL) async throws -> Pending {

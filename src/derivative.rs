@@ -57,7 +57,14 @@ fn ffmpeg() -> Option<&'static PathBuf> {
         .as_ref()
 }
 pub fn capabilities() -> Value {
-    json!({"video":ffmpeg().is_some(),"photo":python().is_some()})
+    // A configured interpreter alone does not guarantee the decoders are installed.
+    static PHOTO: OnceLock<bool> = OnceLock::new();
+    let photo = PHOTO.get_or_init(|| python().is_some_and(|path| {
+        let mut probe=command(&path);
+        probe.args(["-I","-c","import importlib.util as u; exit_code = int(not all(u.find_spec(m) for m in ('PIL','pillow_heif','rawpy'))); raise SystemExit(exit_code)"]);
+        run(probe,5).is_ok()
+    }));
+    json!({"video":ffmpeg().is_some(),"photo":photo})
 }
 pub fn special(name: &str) -> bool {
     matches!(
@@ -123,7 +130,49 @@ fn run(mut cmd: Command, timeout: u64) -> Result<()> {
         std::thread::sleep(Duration::from_millis(80));
     }
 }
-fn convert(mode: &str, source: &PathBuf, tmp: &PathBuf) -> Result<()> {
+// Probe with an actual frame, not the encoder list (compiled-in support may
+// have no usable driver). Only an explicit transcode ever starts this probe.
+fn hardware_encoder() -> Option<&'static str> {
+    static ENCODER: OnceLock<Option<&'static str>> = OnceLock::new();
+    if !adaptive::policy().fast() {
+        return None;
+    }
+    *ENCODER.get_or_init(|| {
+        let path = ffmpeg()?;
+        ["h264_nvenc", "h264_qsv", "h264_videotoolbox", "h264_amf"]
+            .into_iter()
+            .find(|encoder| {
+                let mut cmd = command(path);
+                cmd.args([
+                    "-nostdin",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "color=size=320x240:rate=1",
+                    "-frames:v",
+                    "1",
+                    "-c:v",
+                    encoder,
+                    "-f",
+                    "null",
+                    "-",
+                ]);
+                run(cmd, 4).is_ok()
+            })
+    })
+}
+pub(super) fn convert(mode: &str, source: &PathBuf, tmp: &PathBuf) -> Result<()> {
+    if matches!(mode, "720" | "1080")
+        && let Some(codec) = hardware_encoder()
+        && convert_with(mode, source, tmp, Some(codec)).is_ok()
+    {
+        return Ok(());
+    }
+    convert_with(mode, source, tmp, None)
+}
+fn convert_with(mode: &str, source: &PathBuf, tmp: &PathBuf, codec: Option<&str>) -> Result<()> {
     if mode == "motion" {
         let at = motion_offset(source).ok_or(Client("没有内嵌动态片段"))?;
         let mut input = fs::File::open(source)?;
@@ -182,19 +231,15 @@ fn convert(mode: &str, source: &PathBuf, tmp: &PathBuf) -> Result<()> {
             let scale = format!(
                 "scale=w='min(iw,if(gte(iw,ih),{w},{h}))':h='min(ih,if(gte(iw,ih),{h},{w}))':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1"
             );
+            cmd.args(["-map", "0:a:0?", "-vf", &scale, "-c:v"]);
+            if let Some(codec) = codec {
+                cmd.args([codec, "-b:v", if mode == "720" { "4M" } else { "7M" }]);
+            } else {
+                cmd.args([
+                    "libx264", "-threads", "2", "-preset", "veryfast", "-crf", "22",
+                ]);
+            }
             cmd.args([
-                "-map",
-                "0:a:0?",
-                "-vf",
-                &scale,
-                "-c:v",
-                "libx264",
-                "-threads",
-                "2",
-                "-preset",
-                "veryfast",
-                "-crf",
-                "22",
                 "-pix_fmt",
                 "yuv420p",
                 "-c:a",
@@ -230,6 +275,7 @@ fn cache(app: &App, c: &Connection, id: &str, mode: &str) -> Result<PathBuf> {
 }
 pub fn clear(app: &App, id: &str) -> Result<()> {
     native::key(id)?;
+    app.covers.forget(app, id);
     let folder = app.root.join("thumb");
     for entry in fs::read_dir(folder)? {
         let entry = entry?;

@@ -77,61 +77,12 @@ pub async fn serve(name: String, object: PathBuf, req: Request) -> Response {
     res
 }
 pub async fn thumb(State(app): State<App>, Path(id): Path<String>, req: Request) -> Response {
-    let (name, object) = match access(app.clone(), id.clone(), req.headers().clone()).await {
-        Ok(n) => n,
-        Err(e) => return error(e),
-    };
-    preview(app, id, name, object, req).await
-}
-pub async fn preview(
-    app: App,
-    id: String,
-    name: String,
-    object: PathBuf,
-    req: Request,
-) -> Response {
-    if format(&name).0 == "video" {
-        return derivative::deliver(app, id, "poster".into(), object, req).await;
-    }
-    if derivative::special(&name) {
-        return derivative::deliver(app, id, "small".into(), object, req).await;
-    }
-    if format(&name).0 != "image" {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-    let path = app.root.join("thumb").join(&id);
-    let cache = path.clone();
-    let guard = app.images.clone().acquire_owned().await.unwrap();
-    let result = tokio::task::spawn_blocking(move || -> Result<()> {
-        let _guard = guard;
-        if cache.is_file() {
-            return Ok(());
-        }
-        let img = thumbnail(&object)?;
-        let temp = cache.with_extension("tmp");
-        img.to_rgb8()
-            .save_with_format(&temp, image::ImageFormat::Jpeg)?;
-        fs::rename(temp, cache)?;
-        Ok(())
-    })
-    .await;
-    if !matches!(result, Ok(Ok(()))) {
-        return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
-    }
-    let mut res = ServeFile::new(path)
-        .oneshot(req)
-        .await
-        .unwrap()
-        .into_response();
-    res.headers_mut()
-        .insert("content-type", "image/jpeg".parse().unwrap());
-    res
+    covers::respond(app, id, req, false, false).await
 }
 
-fn thumbnail(path: &std::path::Path) -> Result<image::DynamicImage> {
+pub(super) fn thumbnail(path: &std::path::Path, side: u32) -> Result<image::DynamicImage> {
     use image::ImageDecoder;
     let lite = router_mode();
-    let side = if lite { 256 } else { 420 };
     let mut reader = image::ImageReader::open(path)?.with_guessed_format()?;
     if lite {
         ensure!(

@@ -120,6 +120,21 @@ pub fn prepare(base: &FsPath) -> Result<PathBuf> {
     }
     Ok(dir)
 }
+// Keep disposable SQLite sort files out of account trees. Never follow
+// a pre-existing link or silently change permissions on an operator's path.
+#[cfg(unix)]
+pub fn sqlite_temp(meta: &FsPath) -> Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    let path = meta.join("tmp");
+    match plain(&path)? {
+        Some(m) => ensure!(m.is_dir(), "Invalid SQLite temporary directory"),
+        None => fs::DirBuilder::new().mode(0o700).create(&path)?,
+    }
+    let probe = path.join(random());
+    fs::File::create_new(&probe).context("SQLite temporary directory is not writable")?;
+    fs::remove_file(probe)?;
+    Ok(())
+}
 pub fn lock(path: &FsPath) -> Result<fs::File> {
     plain(path)?;
     let file = fs::OpenOptions::new()
@@ -536,7 +551,8 @@ pub fn open(base: &FsPath) -> Result<(App, Vec<fs::File>)> {
         pools: Arc::new(pools),
         root: base.join(".qiyun"),
         passwords: Arc::new(Semaphore::new(if router_mode() { 1 } else { 2 })),
-        images: Arc::new(Semaphore::new(1)),
+        images: Arc::new(Semaphore::new(adaptive::policy().slots)),
+        covers: Arc::default(),
         transfers: Arc::new(Semaphore::new(if router_mode() { 6 } else { 16 })),
     };
     Ok((state, locks))

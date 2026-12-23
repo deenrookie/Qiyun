@@ -53,10 +53,20 @@ public final class BatchProbe extends Instrumentation {
         dir.mkdirs();
         List<Backup.Item> group = new ArrayList<>();
         for (int i = 0; i < 68; i++) {
-            String name = "sample-" + i + (i == 66 ? ".mp4" : ".txt");
+            String name = "sample-" + i + (i == 66 ? ".mp4" : i == 4 || i == 5 ? ".jpg" : ".txt");
             File sample = new File(dir, name);
             try (OutputStream stream = new FileOutputStream(sample)) {
-                stream.write(i);
+                if (i == 4 || i == 5) {
+                    android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(960, 720, android.graphics.Bitmap.Config.ARGB_8888);
+                    b.eraseColor(i == 4 ? 0xff369aa9 : 0xffff9030);
+                    if (!b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, stream)) throw new AssertionError();
+                } else if (i == 66) {
+                    try (InputStream src = new FileInputStream(new File(ctx.getCacheDir(), "poster.mp4"))) {
+                        byte[] buf = new byte[16384];
+                        int n;
+                        while ((n = src.read(buf)) > 0) stream.write(buf, 0, n);
+                    }
+                } else stream.write(i);
                 if (i == 67) stream.write(new byte[4194304]);
             }
             Uri uri = FileProvider.getUriForFile(ctx, "cn.qiyun.home.export", sample);

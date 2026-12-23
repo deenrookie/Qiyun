@@ -9,7 +9,7 @@
 <p align="center">
   <a href="https://github.com/deenrookie/Qiyun/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/deenrookie/Qiyun?style=flat-square&color=287572&label=Qiyun"></a>
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-b96839?style=flat-square">
-  <a href="https://github.com/deenrookie/Qiyun/releases/download/v4.2.4/qiyun-android.apk"><img alt="Android 8+" src="https://img.shields.io/badge/Android-8.0%2B-287572?style=flat-square"></a>
+  <a href="https://github.com/deenrookie/Qiyun/releases/download/v4.2.5/qiyun-android.apk"><img alt="Android 8+" src="https://img.shields.io/badge/Android-8.0%2B-287572?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-34525b?style=flat-square"></a>
 </p>
 <p align="center">
@@ -34,20 +34,20 @@
 
 ## 快速使用
 
-选择一个 4.2.2 服务端。需要手机自动备份时，再安装 Android 应用。
+选择一个 4.2.5 服务端。需要手机自动备份时，再安装 Android 应用。
 
 | 设备 | 下载 | 启动方式 |
 | --- | --- | --- |
-| Windows 10 / 11 | [x64 · ZIP](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-4.2.2-windows-x64.zip) | `Start.cmd` |
-| Linux / NAS | [x86_64 + ARM64 · tar.gz](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-4.2.2-linux.tar.gz) | `qiyun-amd64` / `qiyun-arm64` |
-| Linux / OpenWrt | [ARM64](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-4.2.2-router-arm64.tar.gz) · [x86_64](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-4.2.2-router-amd64.tar.gz) | `run-router` |
-| Android 8.0+ | [APK · 4.2.4](https://github.com/deenrookie/Qiyun/releases/download/v4.2.4/qiyun-android.apk) | 扫码或输入完整服务地址 |
+| Windows 10 / 11 | [x64 · ZIP](https://github.com/deenrookie/Qiyun/releases/download/v4.2.5/qiyun-4.2.5-windows-x64.zip) | `Start.cmd` |
+| Linux / NAS | [x86_64 + ARM64 · tar.gz](https://github.com/deenrookie/Qiyun/releases/download/v4.2.5/qiyun-4.2.5-linux.tar.gz) | `qiyun-amd64` / `qiyun-arm64` |
+| Linux / OpenWrt | [ARM64](https://github.com/deenrookie/Qiyun/releases/download/v4.2.5/qiyun-4.2.5-router-arm64.tar.gz) · [x86_64](https://github.com/deenrookie/Qiyun/releases/download/v4.2.5/qiyun-4.2.5-router-amd64.tar.gz) | `run-router` |
+| Android 8.0+ | [APK · 4.2.5](https://github.com/deenrookie/Qiyun/releases/download/v4.2.5/qiyun-android.apk) | 扫码或输入完整服务地址 |
 | iPhone / iPad · iOS 17+ | [原生客户端预览版](ios/README.md#中文) · [自动构建](https://github.com/deenrookie/Qiyun/actions/workflows/ios.yml) | 真机需用 Xcode 签名，模拟器可用构建产物 |
 | iOS / macOS / 其他设备 | 浏览器 | 打开服务端显示的网址 |
 
-[Android SHA-256](https://github.com/deenrookie/Qiyun/releases/download/v4.2.4/SHA256SUMS.txt) · [安卓更新说明](https://github.com/deenrookie/Qiyun/releases/tag/v4.2.4) · [服务端校验和](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/SHA256SUMS.txt) · [服务端版本说明](https://github.com/deenrookie/Qiyun/releases/tag/v4.2.2)
+[校验和](https://github.com/deenrookie/Qiyun/releases/download/v4.2.5/SHA256SUMS.txt) · [版本说明](https://github.com/deenrookie/Qiyun/releases/tag/v4.2.5) · [iPhone 原生客户端和测试安装](ios/README.md)
 
-**Android 4.2.4** 支持从「时光」一键备份整个本地相册或筛选结果。准备时可取消，上传时可继续浏览，也可通过进度卡暂停。建议等当前传输结束再更新。[查看 9,000 张照片实测](docs/安卓大批量备份测试.md)
+**4.2.5** 修复了只读容器中大图库的时光加载错误。服务端在数据盘创建私有临时目录，并先分页再读取照片详情。手机和浏览器可以为低功耗设备提供照片缩略图和视频封面。升级前等待传输完成，停服备份数据盘及隐藏目录。[自适应模式与测试](docs/自适应媒体处理.md)
 
 ### 在 Windows 上启动
 
@@ -121,7 +121,7 @@ mkdir -p "$QIYUN_DATA"
 
 想把照片和普通文件放在同一块家庭硬盘上，或在路由器上运行，可以先试栖云。需要从 App Store 安装成熟的自托管相册客户端，可优先看 Immich。希望免维护服务器，可以选择 Google 相册。
 
-| 使用场景 | 栖云 4.2.2 | Immich | Google Photos |
+| 使用场景 | 栖云 4.2.5 | Immich | Google Photos |
 | --- | --- | --- | --- |
 | 部署 | Rust 单程序，内嵌 SQLite | 自托管，推荐 Docker Compose，使用 PostgreSQL | Google 托管 |
 | 原件与图库 | 普通文件保留目录，支持重新扫描 | 托管图库，也能索引外部目录 | 备份至 Google 账号，使用账号存储配额 |

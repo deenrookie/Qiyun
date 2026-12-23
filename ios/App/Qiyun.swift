@@ -24,7 +24,7 @@ struct Touch: ButtonStyle {
 extension View {
     func panel() -> some View {
         background(.white.opacity(0.82), in: RoundedRectangle(cornerRadius: 22))
-            .overlay(RoundedRectangle(cornerRadius: 22).stroke(.black.opacity(0.05)))
+            .overlay(RoundedRectangle(cornerRadius: 22).stroke(.black.opacity(0.05)).allowsHitTesting(false))
     }
     func primaryAction() -> some View {
         font(.headline).foregroundStyle(.white).frame(maxWidth: .infinity).frame(minHeight: 50)

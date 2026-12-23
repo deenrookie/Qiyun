@@ -1135,10 +1135,32 @@ final class Gallery {
             tile.setImageBitmap(cached);
             if (durations.containsKey(id)) return;
         }
-        if (f.optBoolean("transcode") && cached == null) loadImage(c, gen, f, tile, false);
-        if (m.getSystemService(android.net.ConnectivityManager.class).isActiveNetworkMetered()) return;
+        boolean metered = m.getSystemService(android.net.ConnectivityManager.class).isActiveNetworkMetered();
         io.execute(() -> {
             if (gen != generation) return;
+            boolean needsFrame = cached == null;
+            if (needsFrame) {
+                HttpURLConnection conn = null;
+                try {
+                    conn = (HttpURLConnection) new URL(c.base + "/thumb/" + id).openConnection();
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setRequestProperty("Authorization", "Bearer " + c.token);
+                    conn.setConnectTimeout(7000);
+                    conn.setReadTimeout(15000);
+                    if (conn.getResponseCode() == 200) {
+                        try (InputStream in = conn.getInputStream()) {
+                            Bitmap b = BitmapFactory.decodeStream(in);
+                            if (b != null) {
+                                cache.put(id, b);
+                                ui(gen, () -> tile.setImageBitmap(b));
+                                needsFrame = false;
+                            }
+                        }
+                    } else if (conn.getResponseCode() != 415) return;
+                } catch (Exception ignored) { return; }
+                finally { if (conn != null) conn.disconnect(); }
+            }
+            if (metered || generation != gen) return;
             android.media.MediaMetadataRetriever media = new android.media.MediaMetadataRetriever();
             try {
                 media.setDataSource(
@@ -1205,7 +1227,7 @@ final class Gallery {
                         }
                     });
                 }
-                if (Build.VERSION.SDK_INT >= 27) {
+                if (needsFrame && Build.VERSION.SDK_INT >= 27) {
                     Bitmap frame = media.getScaledFrameAtTime(
                         0,
                         android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
@@ -1215,6 +1237,11 @@ final class Gallery {
                     if (frame != null) {
                         cache.put(id, frame);
                         ui(gen, () -> tile.setImageBitmap(frame));
+                        if (f.optBoolean("mine") && f.optBoolean("coverV1") && generation == gen) {
+                            Covers repair = new Covers(c);
+                            repair.append(frame, id, f.optString("hash"), 320);
+                            repair.flush();
+                        }
                     }
                 }
             } catch (Exception ignored) {} finally {

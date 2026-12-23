@@ -21,7 +21,7 @@ extension Cloud {
 
     // iOS background URLSession requires a file. Stream a bounded, disposable
     // frame into the protected queue directory and keep all inputs until ACK.
-    func uploadBatch(_ entries: [SmallOriginal], in root: URL) async throws -> Int {
+    func uploadBatch(_ entries: [SmallOriginal], in root: URL) async throws -> (Int, [UUID: String]) {
         struct Ack: Decodable { let id, sha256: String }
         struct Reply: Decodable { let items: [Ack]; let commitMs: Int }
         guard let first = entries.first else { throw Problem.invalid }
@@ -39,6 +39,6 @@ extension Cloud {
                 throw Problem(L("原件校验失败", "Checksum mismatch"))
             }
         }
-        return reply.commitMs
+        return (reply.commitMs, Dictionary(uniqueKeysWithValues: zip(entries, reply.items).map { ($0.job.id, $1.id) }))
     }
 }

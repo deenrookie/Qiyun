@@ -7,6 +7,8 @@ import { DatabaseSync } from "node:sqlite";
 import { server } from "./helpers.mjs";
 import { readFileSync } from "node:fs";
 import { once } from "node:events";
+import ffmpeg from "ffmpeg-static";
+import sharp from "sharp";
 test("Android foreground queue, legacy offset, old and new uploads, only missing", async (t) => {
   const adb = (...args) =>
     execFileSync(
@@ -174,6 +176,25 @@ test("Android foreground queue, legacy offset, old and new uploads, only missing
     console.log(verified.toString());
     return;
   }
+  const movie = join(s.data, ".qiyun", "probe.mp4");
+  execFileSync(ffmpeg, [
+    "-loglevel",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=size=640x360:rate=20",
+    "-t",
+    "1",
+    "-pix_fmt",
+    "yuv420p",
+    movie,
+  ]);
+  adb("push", movie, "/data/local/tmp/probe.mp4");
+  adb(
+    "shell",
+    "run-as cn.qiyun.home sh -c 'cat /data/local/tmp/probe.mp4 > cache/poster.mp4'",
+  );
   const output = adb(
     "shell",
     "am",
@@ -192,6 +213,15 @@ test("Android foreground queue, legacy offset, old and new uploads, only missing
   await c.login();
   const rows = await c.api("backupIndex");
   assert.equal(rows.items.length, 68);
+  const media = (await c.api("list", { mode: "timeline" })).items;
+  assert.equal(media.length, 3);
+  for (const row of media) {
+    const res = await c.raw("/thumb/" + row.id);
+    assert.equal(res.status, 200, row.name);
+    const info = await sharp(Buffer.from(await res.arrayBuffer())).metadata();
+    assert.equal(info.format, "jpeg");
+    assert.ok(info.width <= 320 && info.height <= 320);
+  }
   assert.deepEqual(await c.api("pending"), []);
   await s.stop();
   const db = new DatabaseSync(join(s.data, ".qiyun", "index.db"), {
@@ -203,12 +233,13 @@ test("Android foreground queue, legacy offset, old and new uploads, only missing
       .get().value;
     assert.equal(n, 4);
     for (let i = 0; i < 68; i++)
-      assert.equal(
-        db
-          .prepare("SELECT size FROM files WHERE name=?")
-          .get("sample-" + i + (i === 66 ? ".mp4" : ".txt")).size,
-        i === 67 ? 4194305 : 1,
-      );
+      if (![4, 5, 66].includes(i))
+        assert.equal(
+          db
+            .prepare("SELECT size FROM files WHERE name=?")
+            .get("sample-" + i + (i === 66 ? ".mp4" : ".txt")).size,
+          i === 67 ? 4194305 : 1,
+        );
   } finally {
     db.close();
   }

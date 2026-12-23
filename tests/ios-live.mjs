@@ -26,12 +26,40 @@ test("Swift HEIC + MOV frame round trip through Rust", async (t) => {
     return items.map((f) => f.id);
   }
   const ids = await upload();
+  if (process.env.QY_IOS_FRAME) {
+    const frame = await readFile(process.env.QY_IOS_FRAME);
+    const parts = [photo, video].map((raw, i) => {
+      const data = Buffer.from(frame);
+      data.write(ids[i], 0, 64, "ascii");
+      data.write(
+        createHash("sha256").update(raw).digest("hex"),
+        64,
+        64,
+        "ascii",
+      );
+      return data;
+    });
+    assert.equal(
+      (
+        await c.raw("/thumb-batch", {
+          method: "PUT",
+          body: Buffer.concat(parts),
+        })
+      ).status,
+      200,
+    );
+  }
   await s.restart();
   assert.deepEqual(await upload(), ids);
   const { items } = await c.api("list", { mode: "timeline" });
   assert.equal(items.length, 2);
   assert.equal(items.find((f) => f.id === ids[0]).motionId, ids[1]);
   for (const [i, expected] of [photo, video].entries()) {
+    if (process.env.QY_IOS_FRAME) {
+      const cover = await c.raw("/thumb/" + ids[i]);
+      assert.equal(cover.status, 200);
+      assert.equal(cover.headers.get("content-type"), "image/jpeg");
+    }
     const response = await c.raw("/file/" + ids[i]);
     assert.equal(response.status, 200);
     assert.deepEqual(Buffer.from(await response.arrayBuffer()), expected);

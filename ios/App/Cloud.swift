@@ -75,9 +75,6 @@ struct Account: Codable {
     }
 }
 
-extension String {
-    var isKey: Bool { utf8.count == 64 && utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) } }
-}
 extension Digest {
     var hex: String { map { String(format: "%02x", $0) }.joined() }
 }
@@ -100,7 +97,7 @@ struct Item: Identifiable, Decodable, Hashable {
     enum CodingKeys: String, CodingKey { case id, name, kind, size, shot, mine, hash, star, meta, motionId }
 }
 struct Page: Decodable { let items: [Item]; let total: Int }
-struct Capacity: Decodable { let free, used, total: Int64; let profile: String; let batchV1, batchLiveV1: Bool? }
+struct Capacity: Decodable { let free, used, total: Int64; let profile: String; let batchV1, batchLiveV1: Bool?; let thumbnails: CoverPolicy? }
 struct Album: Identifiable, Decodable { let id, name, role: String; let cover: String?; let total: Int }
 struct Albums: Decodable { let albums: [Album] }
 struct Month: Identifiable, Decodable { let id, key: String; let count: Int }

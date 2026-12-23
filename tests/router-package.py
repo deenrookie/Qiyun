@@ -5,9 +5,9 @@ from pathlib import Path
 def check(arch, runner):
     with tempfile.TemporaryDirectory() as temp:
         base = Path(temp)
-        with tarfile.open("release/4.2.2/qiyun-4.2.2-router-" + arch + ".tar.gz") as package:
+        with tarfile.open("release/4.2.5/qiyun-4.2.5-router-" + arch + ".tar.gz") as package:
             names = package.getnames()
-            assert set(names)=={"qiyun","openwrt-init","run-router","README.md","THIRD-PARTY.txt","LICENSE"}
+            assert set(names)=={"qiyun","openwrt-init","run-router","README.md","自适应媒体处理.md","THIRD-PARTY.txt","LICENSE"}
             for name in names:
                 info=package.getmember(name)
                 assert info.isfile()

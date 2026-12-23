@@ -20,6 +20,7 @@ final class Backup {
     private final byte[] block = new byte[1024 * 1024];
     private final Set<String> visited = new HashSet<>();
     private Client client;
+    private Covers covers;
     private CloudIndex existing;
     private int uploaded, skipped, failed;
     private String lastError = "";
@@ -173,6 +174,7 @@ final class Backup {
         status(phase);
         client = new Client(prefs);
         batches = client.supportsBatch();
+        covers = new Covers(client);
     }
 
     private void report(String label) {
@@ -272,6 +274,7 @@ final class Backup {
                 .put("modified", f.modified / 1000).put("size", fp.size).put("sha256", fp.hash));
         }
         int fresh = 0;
+        List<String> confirmed = new ArrayList<>();
         if (!send.isEmpty()) {
             byte[] head = manifest.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
             if (head.length > 65536) return 0;
@@ -305,6 +308,7 @@ final class Backup {
                 JSONObject ack = items.getJSONObject(i);
                 if (!hashes.get(i).hash.equals(ack.getString("sha256")) ||
                     !ack.getString("id").matches("[a-f0-9]{64}")) throw new IOException(Lang.t("摘要不一致"));
+                confirmed.add(ack.getString("id"));
                 if (!ack.getBoolean("existing")) fresh++;
             }
             width = android.os.SystemClock.elapsedRealtime() - before > 8000 || receipt.optLong("commitMs") > 800
@@ -312,6 +316,11 @@ final class Backup {
         }
         check();
         queue.done(group);
+        for (int i = 0; i < confirmed.size() && !stopped; i++) {
+            Item f = send.get(i);
+            covers.add(resolver, f.uri, f.name, confirmed.get(i), hashes.get(i).hash);
+        }
+        if (!stopped) covers.flush();
         for (BackupQueue.Task row : group) releaseGrant(row.file, folders);
         if (existing != null) for (Fingerprint fp : hashes) existing.add(fp.size, fp.hash);
         uploaded += fresh;
@@ -633,5 +642,9 @@ final class Backup {
         if (!remote.equals(file.hash)) throw new IOException(Lang.t("摘要不一致"));
         if (existing != null) existing.add(size, file.hash);
         uploaded++;
+        if (!stopped && covers != null) {
+            covers.add(resolver, uri, name, id, file.hash);
+            covers.flush();
+        }
     }
 }

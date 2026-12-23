@@ -362,7 +362,7 @@ function card(f, photo = false) {
   const picture =
     k === "image"
       ? thumb(id)
-      : `<video muted playsinline preload="none" ${me.media?.video ? 'poster="/thumb/' + id + '"' : ""} src="/file/${id}#t=0.1"></video><span class="play">--:--</span>`;
+      : `<video muted playsinline preload="none" data-cover="/thumb/${id}" src="/file/${id}#t=0.1"></video><span class="play">--:--</span>`;
   const can = f.mine && !t && k !== "folder";
   const flags =
     (f.star ? `<i class="star">${icon("Heart", 15)}</i>` : "") +
@@ -491,7 +491,31 @@ function observe() {
   observer = new IntersectionObserver((entries) => {
     for (const e of entries)
       if (e.isIntersecting) {
-        e.target.preload = "metadata";
+        const video = e.target;
+        // Probe the small cover first. Only seek the original on a cache miss.
+        const poster = new Image();
+        poster.onload = () => {
+          if (video.isConnected) video.poster = poster.src;
+        };
+        poster.onerror = () => {
+          if (!video.isConnected) return;
+          const repair = () => {
+            const row = items.find(
+              (f) => f.id === video.closest("[data-id]")?.dataset.id,
+            );
+            if (row?.mine && me?.thumbnails?.v === 1 && me.thumbnails.video)
+              sendCovers(
+                [{ id: row.id, hash: row.hash, source: video }],
+                tasks,
+              );
+          };
+          if (video.readyState >= 2) repair();
+          else video.addEventListener("loadeddata", repair, { once: true });
+          if (video.readyState >= 1 && video.readyState < 2)
+            video.currentTime = 0.1;
+        };
+        poster.src = video.dataset.cover;
+        video.preload = "metadata";
         observer.unobserve(e.target);
       }
   });
@@ -1960,7 +1984,13 @@ function preview(f, show = false) {
   zoom = 1;
   const src = "/file/" + f.id;
   const imageSrc =
-    f.special && me.media?.photo ? "/media/" + f.id + "/display" : src;
+    f.special && me.media?.photo
+      ? "/media/" + f.id + "/display"
+      : me.thumbnails?.preview &&
+          /\.(jpe?g|bmp|png|webp)$/i.test(f.name) &&
+          f.size > 512 * 1024
+        ? "/preview/" + f.id
+        : src;
   const extra =
     f.kind === "video" && me.media?.video
       ? `<select id="quality" aria-label="${qText("画质")}"><option value="original">${qText("原画")}</option><option value="auto">${qText("自动")}</option><option value="1080">1080p</option><option value="720">720p</option></select>`
@@ -2014,6 +2044,10 @@ function preview(f, show = false) {
     };
   if (f.kind === "image") photoGestures(screen);
   screen.firstElementChild.onerror = () => {
+    if (screen.firstElementChild.src?.includes("/preview/")) {
+      screen.firstElementChild.src = src;
+      return;
+    }
     screen.innerHTML = `<p>${qText("浏览器无法预览该格式，请下载原件。")}</p>`;
   };
 }
@@ -2021,6 +2055,7 @@ function scalePic() {
   const im = $(".screen img:not(.slide-preview)");
   if (im) {
     im.getAnimations().forEach((a) => a.cancel());
+    if (im.src.includes("/preview/")) im.src = "/file/" + selected.id;
     zoom = zoom === 1 ? 2 : 1;
     im.style.transform = "scale(" + zoom + ")";
     $(".screen").classList.toggle("zoomed", zoom > 1);
@@ -2906,6 +2941,102 @@ async function queue() {
 }
 
 const smallLimit = 4 * 1024 * 1024;
+// Best effort, never turn an acknowledged original into a failed upload.
+async function makeCover(entry, side) {
+  let source = entry.source,
+    url;
+  try {
+    if (
+      !source &&
+      /\.(mp4|mov|webm|m4v|mkv|avi|mts|m2ts)$/i.test(entry.file.name)
+    ) {
+      source = document.createElement("video");
+      source.muted = true;
+      source.playsInline = true;
+      url = URL.createObjectURL(entry.file);
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(reject, 3500);
+        source.onloadeddata = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        source.onerror = () => {
+          clearTimeout(timer);
+          reject();
+        };
+        source.src = url + "#t=0.1";
+      });
+    }
+    if (!source) source = await createImageBitmap(entry.file);
+    const w = source.videoWidth || source.width,
+      h = source.videoHeight || source.height;
+    if (!w || !h) return;
+    const scale = Math.min(1, side / Math.max(w, h)),
+      canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(w * scale));
+    canvas.height = Math.max(1, Math.round(h * scale));
+    canvas
+      .getContext("2d")
+      .drawImage(source, 0, 0, canvas.width, canvas.height);
+    return await new Promise((resolve) =>
+      canvas.toBlob(resolve, "image/jpeg", 0.78),
+    );
+  } finally {
+    source?.close?.();
+    if (url) {
+      source.removeAttribute("src");
+      source.load();
+      URL.revokeObjectURL(url);
+    }
+  }
+}
+let coverRetryAfter = 0;
+async function sendCovers(entries, owner) {
+  const policy = me?.thumbnails;
+  if (policy?.v !== 1 || performance.now() < coverRetryAfter) return;
+  const parts = [];
+  let size = 0;
+  const flush = async () => {
+    if (!parts.length || owner !== tasks || !me) return;
+    const response = await fetch("/thumb-batch", {
+      method: "PUT",
+      headers: { "X-Qiyun": "1" },
+      body: new Blob(parts),
+      redirect: "error",
+      signal: AbortSignal.timeout(6000),
+    }).catch(() => null);
+    if (!response?.ok) coverRetryAfter = performance.now() + 30000;
+    parts.length = 0;
+    size = 0;
+  };
+  for (const entry of entries) {
+    if (owner !== tasks || !me) return;
+    if (!/^[a-f0-9]{128}$/.test(entry.id + entry.hash)) continue;
+    const ext = entry.file?.name.split(".").pop().toLowerCase();
+    if (
+      !entry.source &&
+      !(/^(mp4|mov|webm|m4v|mkv|avi|mts|m2ts)$/.test(ext)
+        ? policy.video
+        : /^(heic|heif|hif|avif|dng|raw|arw|nef|cr2|cr3|raf|rw2|orf|pef|srw)$/.test(
+              ext,
+            )
+          ? policy.special
+          : policy.client && /^(jpe?g|png|webp|gif|bmp)$/.test(ext))
+    )
+      continue;
+    const jpeg = await makeCover(entry, Math.min(420, policy.side)).catch(
+      () => null,
+    );
+    if (!jpeg?.size || jpeg.size > 98304) continue;
+    if (size + 132 + jpeg.size > 2097152 || parts.length >= 96) await flush();
+    const len = new DataView(new ArrayBuffer(4));
+    len.setUint32(0, jpeg.size);
+    parts.push(entry.id + entry.hash, len.buffer, jpeg);
+    size += 132 + jpeg.size;
+  }
+  await flush();
+}
+
 let batchWidth = 16;
 function smallGroup(start) {
   if (me?.batchV1 !== true) return [];
@@ -2981,6 +3112,11 @@ async function sendSmall(group) {
     elapsed > 8000 || receipt.commitMs > 800
       ? Math.max(2, Math.floor(batchWidth / 2))
       : Math.min(32, batchWidth + 4);
+  const covers = group.map((t, i) => ({
+    id: receipt.items[i].id,
+    hash: receipt.items[i].sha256,
+    file: t.file,
+  }));
   const albums = new Map();
   group.forEach((t, i) => {
     t.id = receipt.items[i].id;
@@ -2992,6 +3128,7 @@ async function sendSmall(group) {
       albums.get(t.album).push(t.id);
     }
   });
+  await sendCovers(covers, owner).catch(() => {});
   for (const [id, ids] of albums) {
     if (tasks !== owner || !me) return;
     try {
@@ -3047,7 +3184,12 @@ async function run() {
           ).offset;
           drawTasks();
         }
-        await api("finish", { id: t.id });
+        const receipt = await api("finish", { id: t.id });
+        t.done = true;
+        await sendCovers(
+          [{ id: t.id, hash: receipt.sha256, file: t.file }],
+          owner,
+        ).catch(() => {});
         if (t.album) {
           try {
             await api("collect", { id: t.album, ids: [t.id] });

@@ -1,4 +1,4 @@
-栖云家庭云存储  |  服务端 4.2.2  |  Android 4.2.2
+栖云家庭云存储  |  服务端 4.2.5  |  Android 4.2.5
 
 登录页与分享页右上角可切换简体中文与 English。登录后，安卓在「保险库 → 设置 → 语言」，网页在「账号与设备 → 语言」。偏好保存在本机。
 Choose English on the sign-in or share page. On Android, open Vault → Settings. On the web, open the account menu. For English console messages, run Start.cmd en or Verify.cmd en on Windows, or set QIYUN_LANG=en on Linux.

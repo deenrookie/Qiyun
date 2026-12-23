@@ -38,7 +38,14 @@ func fingerprint(_ file: URL) throws -> Fingerprint {
                 replies[job.taskIdentifier] = (Data(), continuation)
                 job.resume()
             }
-        } onCancel: { job.cancel() }
+        } onCancel: {
+            // iOS can defer delegate callbacks while a background task is suspended.
+            Task { @MainActor in
+                let reply = self.replies.removeValue(forKey: job.taskIdentifier)
+                job.cancel()
+                reply?.1.resume(throwing: CancellationError())
+            }
+        }
     }
 
     nonisolated func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
@@ -86,10 +93,10 @@ extension Cloud {
     }
 
     func upload(_ item: Pending, file: URL, info: Fingerprint,
-                progress: @escaping @MainActor (Double) -> Void) async throws {
+                progress: @escaping @MainActor (Double) -> Void) async throws -> String {
         let start = try await begin(item, info)
         guard start.id.isKey, (0...info.size).contains(start.offset) else { throw Problem.invalid }
-        if start.done { return }
+        if start.done { return start.id }
         var offset = start.offset
         let handle = try FileHandle(forReadingFrom: file)
         defer { try? handle.close() }
@@ -114,6 +121,7 @@ extension Cloud {
         struct Receipt: Decodable { let sha256: String }
         let receipt: Receipt = try await call("finish", ["id": start.id])
         guard receipt.sha256 == info.hash else { throw Problem(L("原件校验失败", "Checksum mismatch")) }
+        return start.id
     }
 
     func hashes(compact: Bool? = nil) async throws -> Set<String> {
@@ -175,6 +183,10 @@ extension Cloud {
     private(set) var revision = 0
     @Published private(set) var preparation: PhotoPreparation?
     @Published private(set) var connecting = false
+    @Published private(set) var waitingForSystem = false
+    @Published private(set) var savingPause = false
+    @Published private(set) var preparingName: String?
+    var pausing: Bool { savingPause || (running && book.paused) }
     @Published private(set) var finishedCount = 0
     private var preparingTask: Task<Void, Never>?
     private var hideResult: Task<Void, Never>?
@@ -193,6 +205,10 @@ extension Cloud {
     @Published private(set) var batchSize = 0
     @Published private(set) var transferring: String?
     var transferLabel: String {
+        if pausing { return L("正在暂停", "Pausing") }
+        if waitingForSystem { return L("等待 iOS 完成上次传输", "Waiting for the previous iOS transfer") }
+        if connecting { return L("正在核对云端记录", "Checking cloud copies") }
+        if let preparingName { return L("正在读取 ", "Reading ") + preparingName }
         if batchSize > 1 { return L("本批 \(batchSize) 个文件", "Batch of \(batchSize) files") }
         return batchSize == 1 ? L("单文件上传", "Single file") : L("正在准备原件", "Preparing originals")
     }
@@ -220,8 +236,25 @@ extension Cloud {
         } catch { failure = error.localizedDescription; active = false }
     }
 
-    private func save() throws {
-        try JSONEncoder().encode(book).write(to: ledger, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    // Serialize snapshots off the main actor. A newer publication always wins.
+    private func save() async throws {
+        while active {
+            let version = revision
+            let staged = try await book.stage(in: root)
+            defer { try? FileManager.default.removeItem(at: staged) }
+            try Task.checkCancellation()
+            guard active else { throw CancellationError() }
+            guard version == revision else { continue }
+            try install(staged)
+            return
+        }
+        throw CancellationError()
+    }
+
+    private func install(_ staged: URL) throws {
+        guard rename(staged.path, ledger.path) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
     }
 
     func known(_ item: Item) -> Bool {
@@ -231,15 +264,13 @@ extension Cloud {
 
     // The queue may have changed while the snapshot was being encoded.
     // Never publish stale receipts or remove an item added by another task.
-    private func publish(_ next: ReceiptBook, replacing version: Int) async throws -> Bool {
+    private func publish(_ next: ReceiptBook, replacing version: Int, requireStopped: Bool = false) async throws -> Bool {
         let staged = try await next.stage(in: root)
         defer { try? FileManager.default.removeItem(at: staged) }
         try Task.checkCancellation()
         guard active else { throw CancellationError() }
-        guard version == revision else { return false }
-        guard rename(staged.path, ledger.path) == 0 else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-        }
+        guard version == revision, !requireStopped || !running else { return false }
+        try install(staged)
         book = next
         return true
     }
@@ -320,15 +351,22 @@ extension Cloud {
                     try Task.checkCancellation()
                     book.uploaded[ReceiptBook.key(item)] = cloudHashes.contains(info.hash) ? info.hash : nil
                 }
-                try save()
+                try await save()
             } catch { if !Task.isCancelled { failure = error.localizedDescription } }
         }
     }
     func stopChecking() { scan?.cancel() }
     func pause() {
+        guard running, !pausing else { return }
+        savingPause = true
         book.paused = true
         runner?.cancel()
-        do { try save() } catch { failure = error.localizedDescription }
+        Task {
+            let allowance = ExecutionWindow()
+            defer { allowance.end(); savingPause = false }
+            do { try await save() }
+            catch { if active { failure = error.localizedDescription } }
+        }
     }
 
     func disconnect() {
@@ -340,11 +378,9 @@ extension Cloud {
     }
 
     func resume(automatic: Bool = false) {
-        guard active, !running, !pending.isEmpty, !(automatic && book.paused) else { return }
-        if book.paused {
-            book.paused = false
-            do { try save() } catch { book.paused = true; failure = error.localizedDescription; return }
-        }
+        guard active, !running, !savingPause, !pending.isEmpty, !(automatic && book.paused) else { return }
+        let wasPaused = book.paused
+        book.paused = false
         hideResult?.cancel()
         finishedCount = 0
         firstCompleted = completed
@@ -360,15 +396,30 @@ extension Cloud {
                 allowance.end()
                 running = false
                 connecting = false
+                waitingForSystem = false
+                preparingName = nil
                 runner = nil
                 batchSize = 0
                 transferring = nil
                 if active && !Task.isCancelled && failure == nil { showCompletion() }
             }
             do {
+                if wasPaused {
+                    do { try await save() }
+                    catch { book.paused = true; throw error }
+                }
+                try Task.checkCancellation()
+                let deadline = ProcessInfo.processInfo.systemUptime + 60
                 while !(await UploadPipe.shared.session.allTasks).isEmpty {
+                    waitingForSystem = true
+                    if ProcessInfo.processInfo.systemUptime >= deadline {
+                        throw Problem(L("iOS 上次传输仍未结束，队列已保留，请稍后继续。",
+                                        "Previous iOS transfer still pending. Queue saved. Resume shortly."))
+                    }
                     try await Task.sleep(for: .milliseconds(500))
                 }
+                waitingForSystem = false
+                try Task.checkCancellation()
                 let profile: Capacity = try await cloud.call("me")
                 let batches = profile.batchV1 == true
                 let live = batches && profile.batchLiveV1 == true
@@ -380,6 +431,7 @@ extension Cloud {
                 let initial = completed
                 rate = ""
                 let planner = BackupBatch()
+                var nextCoverAttempt = 0.0
                 var width = 16
                 while !pending.isEmpty {
                     try Task.checkCancellation()
@@ -390,6 +442,8 @@ extension Cloud {
                     let directory = root
                     let group = try await planner.prepare(window, width: batches ? width : 1, live: live) { job in
                         let file = job.file(in: directory)
+                        await MainActor.run { self.preparingName = job.name }
+                        try Task.checkCancellation()
                         do {
                             if job.asset != nil { try await Library.export(job, to: file) }
                             return SmallOriginal(job: job, file: file, info: try await Library.digest(file))
@@ -399,14 +453,19 @@ extension Cloud {
                         }
                     }
                     defer { group.forEach { $0.discardExport() } }
+                    preparingName = nil
+                    try Task.checkCancellation()
                     let send = BackupBatch.missing(group, known: hashes)
                     let before = ProcessInfo.processInfo.systemUptime
+                    var coverIDs = [UUID: String]()
                     let commit = try await BackupBatch.transmit(send, batch: { files in
                         batchSize = files.count
                         transferring = nil
-                        return try await cloud.uploadBatch(files, in: root)
+                        let (ms, ids) = try await cloud.uploadBatch(files, in: root)
+                        coverIDs = ids
+                        return ms
                     }, single: { entry in
-                        try await uploadSingle(entry)
+                        coverIDs[entry.job.id] = try await uploadSingle(entry)
                     })
                     if let ms = commit {
                         width = ms > 800 || ProcessInfo.processInfo.systemUptime - before > 8
@@ -418,6 +477,12 @@ extension Cloud {
                         let version = revision
                         let next = try await book.confirming(group)
                         if try await publish(next, replacing: version) { break }
+                    }
+                    // The durable receipt is already published. Cover failure never requeues originals.
+                    if let policy = profile.thumbnails, ProcessInfo.processInfo.systemUptime >= nextCoverAttempt,
+                       !Task.isCancelled, active {
+                        let ok = await cloud.submitCovers(send, ids: coverIDs, policy: policy)
+                        if !ok { nextCoverAttempt = ProcessInfo.processInfo.systemUptime + 30 }
                     }
                     for entry in group {
                         hashes.insert(entry.info.hash)
@@ -437,18 +502,28 @@ extension Cloud {
         }
     }
 
-    private func uploadSingle(_ entry: SmallOriginal) async throws {
+    private func uploadSingle(_ entry: SmallOriginal) async throws -> String {
         try Task.checkCancellation()
         batchSize = 1
         transferring = entry.job.name
         progress = 0
-        try await cloud.upload(entry.job, file: entry.file, info: entry.info) { self.progress = $0 }
+        return try await cloud.upload(entry.job, file: entry.file, info: entry.info) { self.progress = $0 }
     }
 
     func remove(_ item: Pending) {
-        guard !running else { return }
-        book.pending.removeAll { $0.id == item.id }
-        do { try save(); try? FileManager.default.removeItem(at: item.file(in: root)) }
-        catch { failure = error.localizedDescription }
+        guard !running, !savingPause else { return }
+        Task {
+            do {
+                while active && !running && !savingPause {
+                    let version = revision
+                    var next = book
+                    next.pending.removeAll { $0.id == item.id }
+                    if try await publish(next, replacing: version, requireStopped: true) {
+                        try? FileManager.default.removeItem(at: item.file(in: root))
+                        break
+                    }
+                }
+            } catch { if active { failure = error.localizedDescription } }
+        }
     }
 }

@@ -3,7 +3,8 @@ services:
     build: .
     restart: unless-stopped
     environment:
-      QIYUN_PROFILE: ${QIYUN_PROFILE:-full}
+      QIYUN_PROFILE: ${QIYUN_PROFILE:-auto}
+      QIYUN_DISK: ${QIYUN_DISK:-auto}
       QIYUN_LANG: ${QIYUN_LANG:-zh}
     ports:
       - "${HOME_IP:-127.0.0.1}:8787:8787"

@@ -9,7 +9,7 @@
 <p align="center">
   <a href="https://github.com/deenrookie/Qiyun/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/deenrookie/Qiyun?style=flat-square&color=287572&label=Qiyun"></a>
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-b96839?style=flat-square">
-  <a href="https://github.com/deenrookie/Qiyun/releases/download/v4.2.4/qiyun-android.apk"><img alt="Android 8+" src="https://img.shields.io/badge/Android-8.0%2B-287572?style=flat-square"></a>
+  <a href="https://github.com/deenrookie/Qiyun/releases/download/v4.2.5/qiyun-android.apk"><img alt="Android 8+" src="https://img.shields.io/badge/Android-8.0%2B-287572?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-34525b?style=flat-square"></a>
 </p>
 <p align="center">
@@ -34,20 +34,20 @@ Qiyun is a self-hosted family library for a PC, NAS or Linux router. Back up alb
 
 ## Quick start
 
-Choose one 4.2.2 server package. Add the Android app for scheduled phone backups.
+Choose one 4.2.5 server package. Add the Android app for scheduled phone backups.
 
 | Device | Download | Entry point |
 | --- | --- | --- |
-| Windows 10 / 11 | [x64 · ZIP](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-4.2.2-windows-x64.zip) | `Start.cmd en` |
-| Linux / NAS | [x86_64 + ARM64 · tar.gz](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-4.2.2-linux.tar.gz) | `qiyun-amd64` / `qiyun-arm64` |
-| Linux / OpenWrt | [ARM64](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-4.2.2-router-arm64.tar.gz) · [x86_64](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/qiyun-4.2.2-router-amd64.tar.gz) | `run-router` |
-| Android 8.0+ | [APK · 4.2.4](https://github.com/deenrookie/Qiyun/releases/download/v4.2.4/qiyun-android.apk) | Scan the QR code or enter the full server URL |
+| Windows 10 / 11 | [x64 · ZIP](https://github.com/deenrookie/Qiyun/releases/download/v4.2.5/qiyun-4.2.5-windows-x64.zip) | `Start.cmd en` |
+| Linux / NAS | [x86_64 + ARM64 · tar.gz](https://github.com/deenrookie/Qiyun/releases/download/v4.2.5/qiyun-4.2.5-linux.tar.gz) | `qiyun-amd64` / `qiyun-arm64` |
+| Linux / OpenWrt | [ARM64](https://github.com/deenrookie/Qiyun/releases/download/v4.2.5/qiyun-4.2.5-router-arm64.tar.gz) · [x86_64](https://github.com/deenrookie/Qiyun/releases/download/v4.2.5/qiyun-4.2.5-router-amd64.tar.gz) | `run-router` |
+| Android 8.0+ | [APK · 4.2.5](https://github.com/deenrookie/Qiyun/releases/download/v4.2.5/qiyun-android.apk) | Scan the QR code or enter the full server URL |
 | iPhone / iPad · iOS 17+ | [Native client preview](ios/README.md) · [Builds](https://github.com/deenrookie/Qiyun/actions/workflows/ios.yml) | Use Xcode to sign for your device, or install the simulator build |
 | iOS / macOS / other devices | Browser | Open the URL printed by the server |
 
-[Android SHA-256](https://github.com/deenrookie/Qiyun/releases/download/v4.2.4/SHA256SUMS.txt) · [Android release notes](https://github.com/deenrookie/Qiyun/releases/tag/v4.2.4) · [Server checksums](https://github.com/deenrookie/Qiyun/releases/download/v4.2.2/SHA256SUMS.txt) · [Server release notes](https://github.com/deenrookie/Qiyun/releases/tag/v4.2.2)
+[Checksums](https://github.com/deenrookie/Qiyun/releases/download/v4.2.5/SHA256SUMS.txt) · [Release notes](https://github.com/deenrookie/Qiyun/releases/tag/v4.2.5) · [Native iPhone client and test installation](ios/README.md)
 
-**Android 4.2.4** lets you back up a whole local album or filtered results from Timeline. You can cancel preparation, browse during uploads and pause from the progress card. Let any active transfer finish before updating. [9,000-photo test results (Chinese)](docs/安卓大批量备份测试.md)
+**4.2.5** fixes Timeline failures in large libraries on read-only containers. The server uses a private temporary directory on the data disk and pages through IDs before loading photo details. Phones and browsers can supply thumbnails and video posters to low-power servers. Let transfers finish, stop the service and back up your library including hidden directories before upgrading. [Adaptive media settings and tests (Chinese)](docs/自适应媒体处理.md)
 
 ### Start on Windows
 
@@ -121,7 +121,7 @@ Recorded in Chrome and the Android 14 emulator using isolated demo libraries.
 
 Try Qiyun for a shared home disk that holds photos and ordinary files, including on a supported router. For an established iOS app distributed through the App Store, consider Immich. For a managed library without a home server, consider Google Photos.
 
-| Decision | Qiyun 4.2.2 | Immich | Google Photos |
+| Decision | Qiyun 4.2.5 | Immich | Google Photos |
 | --- | --- | --- | --- |
 | Deployment | Rust executable with SQLite | Self-hosted, Docker Compose recommended, PostgreSQL | Managed by Google |
 | Storage | Readable folders with rescans | Managed library and external folder indexing | Backups use Google Account storage |

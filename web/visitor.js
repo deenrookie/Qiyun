@@ -62,6 +62,7 @@ fetch(base + "index", { credentials: "omit" })
       image.loading = "lazy";
       if (v) {
         image.preload = "none";
+        image.poster = base + "thumb/" + f.id;
         image.muted = true;
         const tag = document.createElement("span");
         tag.textContent = qText("▶ 视频");

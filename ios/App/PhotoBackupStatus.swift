@@ -33,9 +33,8 @@ struct PhotoBackupStatus: View {
     let open: () -> Void
 
     private var title: String {
+        if backup.pausing || backup.connecting { return backup.transferLabel }
         if backup.running {
-            if backup.book.paused { return L("正在暂停", "Pausing") }
-            if backup.connecting { return L("正在核对云端记录", "Checking cloud copies") }
             return L("正在备份", "Backing up")
         }
         if backup.failure != nil { return L("备份未完成", "Backup incomplete") }
@@ -75,7 +74,7 @@ struct PhotoBackupStatus: View {
                             ProgressView(value: backup.overallProgress).tint(Color.pine)
                             Text(backup.connecting ? L("查看备份队列", "View backup queue") :
                                  [backup.transferLabel, backup.rate].filter { !$0.isEmpty }.joined(separator: "  ·  "))
-                                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                .font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(2)
                         } else if let failure = backup.failure {
                             Text(failure).lineLimit(2).font(.caption).foregroundStyle(.secondary)
                         }

@@ -63,6 +63,8 @@ enum Panel: String, Identifiable {
     @Published var loadError: String?
     private var generation = UUID()
     let cache = NSCache<NSString, UIImage>()
+    let coverRepair = CoverRepair()
+    weak var ledgerOwner: Backup?
 
     init(_ cloud: Cloud, startTab: Int = 0) {
         self.cloud = cloud
@@ -174,7 +176,7 @@ struct Shell: View {
         }
         .environmentObject(hub).environmentObject(backup)
         .problem($hub.error)
-        .task { backup.resume(automatic: true); await hub.info() }
+        .task { hub.ledgerOwner = backup; backup.resume(automatic: true); await hub.info() }
         .onChange(of: phase) {
             if phase == .active {
                 backup.resume(automatic: true)

@@ -230,7 +230,7 @@ struct Timeline: View {
     func tile(_ row: Item) -> some View {
         let selected = hub.selected.contains(row.id)
         return Color.mist.aspectRatio(columns == 2 ? 1.28 : 1, contentMode: .fit)
-            .overlay { Thumbnail(id: row.id, local: row.local, video: row.kind == "video") }
+            .overlay { Thumbnail(id: row.id, local: row.local, video: row.kind == "video", hash: row.mine ? row.hash : nil) }
             .overlay { if selected { Color.pine.opacity(0.28) } }
             .clipShape(RoundedRectangle(cornerRadius: columns == 5 ? 5 : 10))
             .overlay(alignment: .topTrailing) {
@@ -256,7 +256,7 @@ struct Timeline: View {
     func fileRow(_ row: Item, _ rows: [Item]) -> some View {
         HStack(spacing: 14) {
             if row.media && query.mode != "trash" {
-                Color.mist.frame(width: 46, height: 46).overlay { Thumbnail(id: row.id) }.clipShape(RoundedRectangle(cornerRadius: 10))
+                Color.mist.frame(width: 46, height: 46).overlay { Thumbnail(id: row.id, hash: row.mine ? row.hash : nil) }.clipShape(RoundedRectangle(cornerRadius: 10))
             } else { Image(systemName: row.kind == "folder" ? "folder" : "doc").frame(width: 46) }
             VStack(alignment: .leading, spacing: 4) {
                 Text(row.name).lineLimit(1).truncationMode(.middle)

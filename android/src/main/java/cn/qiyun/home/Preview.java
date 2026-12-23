@@ -571,7 +571,9 @@ final class Preview {
             gestures();
         }
 
-        void load(boolean full) {
+        void load(boolean full) { load(full, true); }
+
+        void load(boolean full, boolean allowPreview) {
             if (full && requested) return;
             requested = full;
             retry.setVisibility(GONE);
@@ -585,12 +587,14 @@ final class Preview {
             JSONObject meta = data.optJSONObject("meta");
             int max = meta == null ? 0 : Math.max(meta.optInt("width"), meta.optInt("height"));
             boolean display = full && data.optBoolean("special");
-            boolean original = display || (full && max > 0 && max <= 20000);
+            boolean preview = full && allowPreview && data.optBoolean("coverV1") && !data.optBoolean("lite") &&
+                data.optLong("size") > 524288 && data.optString("name").toLowerCase(Locale.ROOT).matches(".*\\.(jpe?g|png|bmp|webp)");
+            boolean original = !preview && (display || (full && max > 0 && max <= 20000));
             Call call = HTTP.newCall(
                 new Request.Builder()
                     .url(
                         client.base +
-                        (display ? "/media/" + id + "/display" : (original ? "/file/" : "/thumb/") + id)
+                        (preview ? "/preview/" + id : display ? "/media/" + id + "/display" : (original ? "/file/" : "/thumb/") + id)
                     )
                     .header("Authorization", "Bearer " + client.token)
                     .build()
@@ -603,7 +607,8 @@ final class Preview {
                             if (task != c || closed) return;
                             requested = false;
                             progress.setVisibility(GONE);
-                            if (full) retry.setVisibility(VISIBLE);
+                            if (preview) load(true, false);
+                            else if (full) retry.setVisibility(VISIBLE);
                         });
                     }
 
@@ -647,10 +652,12 @@ final class Preview {
                                     transform,
                                     true
                                 );
-                            if (!original) gallery.cache.put(id, result);
+                            if (!original && !preview) gallery.cache.put(id, result);
                             m.runOnUiThread(() -> {
                                 if (task != c || closed) return;
+                                showingPreview = preview && max > 0 && max <= 20000;
                                 showBitmap(result);
+                                if (image.getScaleX() > 1.01f) refine();
                             });
                         } catch (IOException | RuntimeException ex) {
                             onFailure(c, new IOException(ex));
@@ -661,6 +668,14 @@ final class Preview {
         }
 
         Bitmap displayed;
+        boolean showingPreview;
+
+        void refine() {
+            if (!showingPreview) return;
+            showingPreview = false;
+            requested = false;
+            load(true, false);
+        }
 
         void showBitmap(Bitmap result) {
             displayed = result;
@@ -749,6 +764,7 @@ final class Preview {
                             s.getFocusY() - ((s.getFocusY() - image.getTranslationY()) * after) / before;
                         image.setTranslationX(bound(x, getWidth() * (after - 1)));
                         image.setTranslationY(bound(y, getHeight() * (after - 1)));
+                        if (after > 1.01f) refine();
                         image.setScaleX(after);
                         image.setScaleY(after);
                         return true;
@@ -774,6 +790,7 @@ final class Preview {
                             return true;
                         }
                         float s = image.getScaleX() > 1.01f ? 1 : 2.3f;
+                        if (s > 1) refine();
                         image
                             .animate()
                             .scaleX(s)

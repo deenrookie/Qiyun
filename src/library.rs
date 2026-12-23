@@ -161,28 +161,47 @@ fn list(c: &Connection, u: i64, v: &Value) -> Result<Value> {
         _ => 200,
     };
     let skip = v["skip"].as_i64().unwrap_or(0).max(0);
+    let search = strval(v, "search");
+    let order = if matches!(mode, "semantic" | "story") {
+        "(SELECT position FROM ranked WHERE id=f.id)"
+    } else {
+        match strval(v, "sort") {
+            "name" => "kind='folder' DESC,f.name,f.id",
+            "shot" => "coalesce(d.shot,created) DESC,f.rowid DESC",
+            "size" => "size DESC,f.id",
+            _ => "trash DESC,created DESC,f.rowid DESC",
+        }
+    };
+    // Sort only row IDs and order keys. Expand EXIF, names and Live Photo
+    // relationships for the selected page, never for the entire library.
+    // The scalar count and page share one SQLite snapshot during uploads.
+    let terms = if search.is_empty() {
+        ""
+    } else {
+        " AND instr(lower(f.name || ' ' || coalesce(d.meta,'') || ' ' ||
+          CASE WHEN uid=?1 THEN coalesce(d.note,'') ELSE '' END || ' ' ||
+          date(coalesce(d.shot,created),'unixepoch','localtime')),lower(?4))>0"
+    };
+    let predicate = format!("ready=1 AND {filter}{period}{terms}");
+    let count_join = if !period.is_empty() || !terms.is_empty() || mode == "located" {
+        "LEFT JOIN details d ON d.file=f.id"
+    } else {
+        ""
+    };
     let sql = format!(
-        "SELECT f.id,f.name,parent,kind,size,created,CASE WHEN uid=?1 THEN starred ELSE 0 END,shared,trash,hash,uid=?1,u.name,count(*) OVER(),d.meta,coalesce(d.shot,created),CASE WHEN uid=?1 THEN d.note END,CASE WHEN f.uid=?1 AND f.kind='image' AND lp.photo IS NOT NULL THEN clip.clip_id
+        "SELECT f.id,f.name,parent,kind,size,created,CASE WHEN uid=?1 THEN starred ELSE 0 END,shared,trash,hash,uid=?1,u.name,(SELECT count(*) FROM files f {count_join} WHERE {predicate}),d.meta,coalesce(d.shot,created),CASE WHEN uid=?1 THEN d.note END,CASE WHEN f.uid=?1 AND f.kind='image' AND lp.photo IS NOT NULL THEN clip.clip_id
           WHEN f.uid=?1 AND f.kind='image' AND lower(substr(f.name,-4)) IN ('.jpg','heic','heif','jpeg') THEN (SELECT pair.id FROM files pair WHERE pair.uid=?1 AND pair.parent=f.parent AND pair.name=substr(f.name,1,length(f.name)-CASE lower(substr(f.name,-4)) WHEN '.jpg' THEN 4 ELSE 5 END)||'.mov' AND pair.kind='video' AND pair.ready=1 AND pair.ready<>2 AND pair.trash=0 AND NOT EXISTS(SELECT 1 FROM live_pairs linked WHERE linked.movie=pair.id) LIMIT 1) END
           FROM files f JOIN users u ON u.id=f.uid LEFT JOIN details d ON d.file=f.id
           LEFT JOIN live_pairs lp ON lp.photo=f.id
           LEFT JOIN (SELECT id AS clip_id,parent AS clip_parent,uid AS clip_owner FROM files WHERE kind='video' AND ready=1 AND trash=0) clip
           ON clip.clip_id=lp.movie AND clip.clip_parent=f.parent AND clip.clip_owner=f.uid
-          WHERE ready=1 AND {filter} {period} AND (?4='' OR instr(lower(f.name || ' ' || coalesce(d.meta,'') || ' ' || CASE WHEN uid=?1 THEN coalesce(d.note,'') ELSE '' END || ' ' || date(coalesce(d.shot,created),'unixepoch','localtime')),lower(?4))>0) ORDER BY {} LIMIT {limit} OFFSET ?5",
-        if matches!(mode, "semantic" | "story") {
-            "(SELECT position FROM ranked WHERE id=f.id)"
-        } else {
-            match strval(v, "sort") {
-                "name" => "kind='folder' DESC,f.name,f.id",
-                "shot" => "coalesce(d.shot,created) DESC,f.rowid DESC",
-                "size" => "size DESC,f.id",
-                _ => "trash DESC,created DESC,f.rowid DESC",
-            }
-        }
+          WHERE f.rowid IN (
+              SELECT f.rowid FROM files f LEFT JOIN details d ON d.file=f.id
+              WHERE {predicate} ORDER BY {order} LIMIT {limit} OFFSET ?5
+          ) ORDER BY {order}"
     );
     let mut q = c.prepare(&sql)?;
     let mut total = 0i64;
-    let search = strval(v, "search");
     let seconds = zone(v);
     let target = if strval(v, "period") == "today" {
         strval(v, "today")
@@ -193,12 +212,13 @@ fn list(c: &Connection, u: i64, v: &Value) -> Result<Value> {
     if !period.is_empty() {
         values.extend([&seconds as &dyn rusqlite::ToSql, &target]);
     }
-    let has_video = derivative::capabilities()["video"] == true;
+    let codecs = derivative::capabilities();
+    let has_video = codecs["video"] == true;
     let rows=q.query_map(values.as_slice(),|r|{
  total=r.get(12)?;
  let mut meta=r.get::<_,Option<String>>(13)?.and_then(|s|serde_json::from_str::<Value>(&s).ok()).unwrap_or(json!({}));
  if router_mode(){meta["motion"]=json!(false);}
- Ok(json!({"lite":router_mode(),"transcode":has_video&&r.get::<_,String>(3)?=="video","special":!router_mode() && derivative::special(&r.get::<_,String>(1)?),"motionId":r.get::<_,Option<String>>(16)?,"meta":meta,"shot":r.get::<_,i64>(14)?,"note":r.get::<_,Option<String>>(15)?,"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"parent":r.get::<_,String>(2)?,"kind":r.get::<_,String>(3)?,"size":r.get::<_,i64>(4)?,"created":r.get::<_,i64>(5)?,"star":r.get::<_,bool>(6)?,"shared":r.get::<_,bool>(7)?,"trash":r.get::<_,i64>(8)?,"hash":r.get::<_,Option<String>>(9)?,"mine":r.get::<_,bool>(10)?,"owner":r.get::<_,String>(11)?}))
+ Ok(json!({"coverV1":true,"lite":router_mode(),"transcode":has_video&&r.get::<_,String>(3)?=="video","special":codecs["photo"] == true && derivative::special(&r.get::<_,String>(1)?),"motionId":r.get::<_,Option<String>>(16)?,"meta":meta,"shot":r.get::<_,i64>(14)?,"note":r.get::<_,Option<String>>(15)?,"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"parent":r.get::<_,String>(2)?,"kind":r.get::<_,String>(3)?,"size":r.get::<_,i64>(4)?,"created":r.get::<_,i64>(5)?,"star":r.get::<_,bool>(6)?,"shared":r.get::<_,bool>(7)?,"trash":r.get::<_,i64>(8)?,"hash":r.get::<_,Option<String>>(9)?,"mine":r.get::<_,bool>(10)?,"owner":r.get::<_,String>(11)?}))
  })?.collect::<rusqlite::Result<Vec<_>>>()?;
     let mut path = Vec::new();
     let mut cur = if matches!(mode, "semantic" | "person" | "ocr") {
@@ -435,6 +455,7 @@ fn finish(app: &App, c: &mut Connection, u: i64, id: &str) -> Result<Value> {
     let mut moves = native::Moves::default();
     moves.plan(app, &tx, id, old)?;
     moves.commit(app, tx)?;
+    app.covers.enqueue(id);
     drop(slot);
     if photo {
         if router_mode() {

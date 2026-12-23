@@ -1,3 +1,5 @@
+mod adaptive;
+mod covers;
 mod batch;
 mod curation;
 mod derivative;
@@ -51,6 +53,7 @@ struct App {
     pools: Arc<ops::Pools>,
     passwords: Arc<Semaphore>,
     images: Arc<Semaphore>,
+    covers: Arc<covers::Cache>,
     transfers: Arc<Semaphore>,
     storage: Arc<storage::Storage>,
 }
@@ -306,7 +309,7 @@ fn api_sync(app: App, h: HeaderMap, v: Value) -> Result<Response> {
                 [u],
                 |r| r.get(0),
             )?;
-            json!({"batchV1":true,"batchLiveV1":true,"profile":profile(),"media":derivative::capabilities(),"name":user.name,"admin":user.admin,"used":used,"free":fs2::available_space(&app.root)?,"total":fs2::total_space(&app.root)?})
+            json!({"batchV1":true,"batchLiveV1":true,"profile":profile(),"media":derivative::capabilities(),"thumbnails":adaptive::policy().capabilities(),"name":user.name,"admin":user.admin,"used":used,"free":fs2::available_space(&app.root)?,"total":fs2::total_space(&app.root)?})
         }
         "createUser" => {
             ensure!(user.admin, Client("仅管理员可以添加成员"));
@@ -452,11 +455,15 @@ fn main() -> Result<()> {
     })
 }
 fn launch() -> Result<()> {
-    let lite = match env::var("QIYUN_PROFILE").as_deref() {
-        Ok("router") => true,
-        Ok("full") | Err(env::VarError::NotPresent) => false,
-        _ => bail!("QIYUN_PROFILE 只能是 full 或 router"),
-    };
+    // SQLite's Unix VFS needs a writable fallback even in scratch containers.
+    // SAFETY: this is the only call from main, before starting any threads,
+    // building Tokio or opening a SQLite connection.
+    #[cfg(unix)]
+    if env::var_os("SQLITE_TMPDIR").is_none_or(|v| v.is_empty()) {
+        let data = std::path::absolute(env::var_os("QIYUN_DATA").unwrap_or_else(|| "data".into()))?;
+        unsafe { env::set_var("SQLITE_TMPDIR", data.join(".qiyun/tmp")) };
+    }
+    let lite = adaptive::init()?;
     ROUTER_MODE.set(lite).unwrap();
     let mut runtime = tokio::runtime::Builder::new_multi_thread();
     if lite {
@@ -506,6 +513,8 @@ async fn run_server() -> Result<()> {
         );
     }
     let (state, _locks) = native::open(&base)?;
+    #[cfg(unix)]
+    native::sqlite_temp(&state.root)?;
     ensure!(!state.root.join("incomplete").try_exists()?, "未完成的迁移");
     if !exists {
         ensure!(
@@ -613,6 +622,7 @@ async fn run_server() -> Result<()> {
     if !router_mode() {
         vision::monitor(state.clone());
     }
+    covers::worker(state.clone());
     batch::worker(state.clone());
     storage::checkpoints(state.clone());
     let app = Router::new()
@@ -784,6 +794,8 @@ async fn run_server() -> Result<()> {
         .route("/guest/{token}/{variant}/{id}", get(family::read))
         .route("/media/{id}/{mode}", get(derivative::variant))
         .route("/file/{id}", get(media::file))
+        .route("/thumb-batch", put(covers::upload))
+        .route("/preview/{id}", get(covers::preview))
         .route("/thumb/{id}", get(media::thumb))
         .layer(axum::middleware::map_response(response_headers))
         .with_state(state.clone());
