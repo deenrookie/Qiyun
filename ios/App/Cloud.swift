@@ -125,6 +125,16 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
 struct Cloud {
     let account: Account
     static let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+    // A burst of thumbnail downloads must not occupy all the list connections.
+    private static let lists: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpMaximumConnectionsPerHost = 2
+        config.timeoutIntervalForRequest = 12
+        config.timeoutIntervalForResource = 20
+        config.urlCache = nil
+        return URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+    }()
+
     static func login(base: URL, name: String = "", password: String = "", code: String? = nil) async throws -> Account {
         struct Grant: Decodable { let token: String; let name: String? }
         let client = Cloud(account: Account(base: base, name: name, token: ""))
@@ -167,7 +177,8 @@ struct Cloud {
         formatter.dateFormat = "yyyy-MM-dd"
         body["today"] = formatter.string(from: Date())
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await Self.session.data(for: req)
+        let transport = action == "list" ? Self.lists : Self.session
+        let (data, response) = try await transport.data(for: req)
         try Self.validate(response, data)
         return try JSONDecoder().decode(T.self, from: data)
     }

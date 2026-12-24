@@ -57,7 +57,7 @@ struct Timeline: View {
     @State private var create = false
     @State private var authorized = Library.authorized
     private var local: Bool { query.mode == "local" }
-    private var files: Bool { ["all", "trash", "search", "doc", "recent"].contains(query.mode) }
+    private var files: Bool { query.fileList }
     private var visible: [Item] {
         guard hub.current == query else { return [] }
         return local && hub.missing ? hub.unbacked(backup) : hub.items
@@ -82,13 +82,15 @@ struct Timeline: View {
                     }
                 } else if files {
                     LazyVStack(spacing: 6) {
-                        ForEach(rows) { row in fileRow(row, rows) }
+                        ForEach(rows) { row in
+                            fileRow(row, rows).onAppear { hub.requestNext(query, near: row.id) }
+                        }
                     }.padding(.horizontal, 14)
                 } else {
                     grid(rows)
                 }
-                if !local && !rows.isEmpty && hub.items.count < hub.total && hub.loadError == nil {
-                    ProgressView().id(rows.count).onAppear { Task { await hub.fetch(query, more: true) } }
+                if !local && !rows.isEmpty && hub.pages.hasMore && hub.loadError == nil && !hub.fetching {
+                    pageFooter
                 }
             }.padding(.bottom, statusVisible ? 215 : 105)
         }.refreshable { await load() }
@@ -130,6 +132,27 @@ struct Timeline: View {
             Button(L("取消", "Cancel"), role: .cancel) {}
         }
         .onDisappear { if preview == nil { hub.reset() } }
+    }
+
+    private var pageFooter: some View {
+        VStack(spacing: 6) {
+            if hub.nextPage != nil {
+                ProgressView(L("正在加载更多…", "Loading more…"))
+            } else {
+                if let message = hub.pageError {
+                    Text(message).font(.caption).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center).padding(.horizontal)
+                }
+                Button {
+                    hub.requestNext(query)
+                } label: {
+                    Label(hub.pageError == nil ? L("加载更多", "Load more") : L("重试", "Retry"),
+                          systemImage: hub.pageError == nil ? "chevron.down" : "arrow.clockwise")
+                        .frame(minHeight: 44)
+                }
+                .accessibilityIdentifier("timelineLoadMore")
+            }
+        }.font(.subheadline).foregroundStyle(Color.pine).frame(minHeight: 48)
     }
 
     func load() async {
@@ -198,13 +221,15 @@ struct Timeline: View {
     }
 
     func grid(_ rows: [Item]) -> some View {
-        let groups = local ? hub.photoDays(backup) : Library.groupByDay(rows)
+        let groups = local ? hub.photoDays(backup) : hub.pages.days
+        let dates = local ? groups.keys.sorted(by: >) : hub.pages.dates
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: columns), spacing: 4) {
-            ForEach(groups.keys.sorted(by: >), id: \.self) { day in
+            ForEach(dates, id: \.self) { day in
                 let group = groups[day] ?? []
                 Section {
                     ForEach(group) { row in
                         tile(row).contentShape(Rectangle())
+                            .onAppear { if !local { hub.requestNext(query, near: row.id) } }
                             .onTapGesture { open(row, rows) }
                             .onLongPressGesture(minimumDuration: 0.36) { hub.toggle(row) }
                             .accessibilityAddTraits(.isButton).accessibilityLabel(row.name)

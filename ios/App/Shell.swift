@@ -57,7 +57,11 @@ enum Panel: String, Identifiable {
         missingDays = days
         return days
     }
-    @Published var total = 0
+    typealias ListPage = @MainActor (Query, Int) async throws -> Page
+    private let listPage: ListPage
+    private(set) var pages = TimelinePages()
+    @Published private(set) var nextPage: Task<Void, Never>?
+    @Published private(set) var pageError: String?
     @Published var fetching = false
     @Published var current = Query()
     @Published var loadError: String?
@@ -66,7 +70,8 @@ enum Panel: String, Identifiable {
     let coverRepair = CoverRepair()
     weak var ledgerOwner: Backup?
 
-    init(_ cloud: Cloud, startTab: Int = 0) {
+    init(_ cloud: Cloud, startTab: Int = 0, listPage: ListPage? = nil) {
+        self.listPage = listPage ?? { query, offset in try await cloud.list(query, skip: offset) }
         self.cloud = cloud
         tab = startTab
         cache.totalCostLimit = 56 * 1024 * 1024
@@ -86,14 +91,19 @@ enum Panel: String, Identifiable {
         } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
     }
 
-    func fetch(_ q: Query, more: Bool = false) async {
-        if more && (fetching || items.count >= total || current != q) { return }
+    func fetch(_ q: Query) async {
         let id = UUID()
         generation = id
-        if !more {
-            if current != q { items = []; localDays = [:]; reset() }
-            current = q
+        nextPage?.cancel()
+        nextPage = nil
+        pageError = nil
+        if current != q {
+            pages = TimelinePages()
+            items = []
+            localDays = [:]
+            reset()
         }
+        current = q
         loadError = nil
         fetching = true
         defer { if id == generation { fetching = false } }
@@ -102,19 +112,48 @@ enum Panel: String, Identifiable {
                 let data = await Library.list(q.parent)
                 guard id == generation else { return }
                 localDays = data.days
-                items = data.rows; total = data.rows.count
+                items = data.rows
             } else {
-                let page = try await cloud.list(q, skip: more ? items.count : 0)
+                let page = try await listPage(q, 0)
                 guard id == generation else { return }
-                if more {
-                    let known = Set(items.map(\.id))
-                    let new = page.items.filter { !known.contains($0.id) }
-                    items += new
-                    total = new.isEmpty ? items.count : page.total
-                } else { items = page.items; total = page.total }
+                pages = TimelinePages()
+                items = pages.append(page, for: q)
             }
             selected.formIntersection(items.map(\.id))
         } catch { if id == generation && !Task.isCancelled { loadError = error.localizedDescription } }
+    }
+
+    // Only visible lazy cells request a prefetch. Own the task outside the
+    // cell so scrolling past it does not cancel a request in flight.
+    func requestNext(_ q: Query, near row: String? = nil) {
+        guard current == q, q.mode != "local", pages.hasMore,
+              !fetching, loadError == nil, nextPage == nil else { return }
+        if let row {
+            guard pageError == nil, pages.nearEnd.contains(row) else { return }
+        }
+        pageError = nil
+        let id = generation
+        nextPage = Task {
+            defer { if id == generation { nextPage = nil } }
+            do {
+                // Skip fully overlapping pages during uploads, but cap the
+                // catch-up work per gesture if the library keeps changing.
+                for _ in 0..<3 {
+                    try Task.checkCancellation()
+                    let page = try await listPage(q, pages.offset)
+                    guard id == generation, !Task.isCancelled else { return }
+                    let added = pages.append(page, for: q)
+                    if !added.isEmpty {
+                        items.append(contentsOf: added)
+                        return
+                    }
+                    if !pages.hasMore { return }
+                }
+            } catch {
+                guard id == generation, !Task.isCancelled else { return }
+                pageError = error.localizedDescription
+            }
+        }
     }
 }
 
