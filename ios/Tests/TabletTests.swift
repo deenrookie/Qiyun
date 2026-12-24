@@ -20,6 +20,20 @@ final class TabletTests: XCTestCase {
         XCTAssertEqual(LibraryLayout(width: 1194, tablet: true).sidebar, 224)
     }
 
+    // The bundled night-sky photo has a dark foreground. An empty mint
+    // placeholder grid must never pass just because the list has loaded.
+    private func showsSamplePhotos(_ image: UIImage) -> Bool {
+        guard let cg = image.cgImage else { return false }
+        var samples = [UInt8](repeating: 255, count: 32 * 32)
+        samples.withUnsafeMutableBytes { bytes in
+            let bitmap = CGContext(data: bytes.baseAddress, width: 32, height: 32, bitsPerComponent: 8,
+                                   bytesPerRow: 32, space: CGColorSpaceCreateDeviceGray(),
+                                   bitmapInfo: CGImageAlphaInfo.none.rawValue)
+            bitmap?.draw(cg, in: CGRect(x: 0, y: 0, width: 32, height: 32))
+        }
+        return samples.filter { $0 < 105 }.count > 100
+    }
+
     @MainActor func testTabletWindow() async throws {
         guard UIDevice.current.userInterfaceIdiom == .pad else { return }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -69,11 +83,21 @@ final class TabletTests: XCTestCase {
             host.view.frame = CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height))
             host.view.layoutIfNeeded()
             try await Task.sleep(for: .milliseconds(700))
+            let renderer = UIGraphicsImageRenderer(bounds: host.view.bounds)
+            var frame: UIImage?
+            for _ in 0..<16 {
+                let candidate = renderer.image { _ in
+                    host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+                }
+                if showsSamplePhotos(candidate) {
+                    frame = candidate
+                    break
+                }
+                try await Task.sleep(for: .milliseconds(300))
+            }
+            let shot = try XCTUnwrap(frame, "The sample grid did not render in " + name)
             XCTAssertEqual(hub.items.count, rows.count)
             XCTAssertEqual(requests, 1, "Resizing must preserve the loaded grid")
-            let shot: UIImage = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
-                host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
-            }
             let attachment: XCTAttachment = XCTAttachment(image: shot, quality: .original)
             attachment.name = "iPad-" + name
             attachment.lifetime = .keepAlways
