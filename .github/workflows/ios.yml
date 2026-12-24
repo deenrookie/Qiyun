@@ -30,7 +30,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ${{ inputs.runner || (matrix.package == 'ipad' && 'macos-26') || 'macos-26-intel' }}
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     strategy:
       fail-fast: false
       matrix:

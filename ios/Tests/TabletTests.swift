@@ -41,10 +41,16 @@ final class TabletTests: XCTestCase {
         defer { defaults.set(original, forKey: "language") }
         let sample = try XCTUnwrap(Bundle(for: TabletTests.self).url(forResource: "cover", withExtension: "jpg"))
         let image = try XCTUnwrap(UIImage(contentsOfFile: sample.path))
-        let rows = (0..<80).map { n in
-            Item(id: "sample-\(n)", name: "sample.jpg", kind: "image", size: 1,
-                 shot: 1_750_000_000 - Int64(n / 10) * 86400, mine: true, hash: nil, star: n % 9 == 0)
+        var samples = [Item]()
+        for n in 0..<80 {
+            let day: Int64 = Int64(n / 10)
+            let timestamp: Int64 = 1_750_000_000 - day * 86_400
+            let favorite = n.isMultiple(of: 9)
+            let item = Item(id: "sample-\(n)", name: "sample.jpg", kind: "image", size: 1,
+                            shot: timestamp, mine: true, hash: nil, star: favorite)
+            samples.append(item)
         }
+        let rows: [Item] = samples
         var requests = 0
         let hub = Hub(cloud) { _, _ in
             requests += 1
@@ -54,7 +60,7 @@ final class TabletTests: XCTestCase {
         let view = LibraryWindow().environmentObject(hub).environmentObject(backup)
             .environment(\.locale, Locale(identifier: "zh_CN"))
             .foregroundStyle(Color.ink).tint(.pine).preferredColorScheme(.light)
-        let host = UIHostingController(rootView: view)
+        let host = UIHostingController(rootView: AnyView(view))
         container.addChild(host)
         host.view.frame = CGRect(x: 0, y: 0, width: 834, height: 1100)
         container.view.addSubview(host.view)
@@ -65,10 +71,10 @@ final class TabletTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(700))
             XCTAssertEqual(hub.items.count, rows.count)
             XCTAssertEqual(requests, 1, "Resizing must preserve the loaded grid")
-            let shot = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
+            let shot: UIImage = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
                 host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
             }
-            let attachment = XCTAttachment(image: shot, quality: .original)
+            let attachment: XCTAttachment = XCTAttachment(image: shot, quality: .original)
             attachment.name = "iPad-" + name
             attachment.lifetime = .keepAlways
             add(attachment)
