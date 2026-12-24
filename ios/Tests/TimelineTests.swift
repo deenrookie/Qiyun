@@ -131,7 +131,9 @@ final class TimelineTests: XCTestCase {
         }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
+        let layout = LibraryLayout(width: window.bounds.width, tablet: UIDevice.current.userInterfaceIdiom == .pad)
         let view = Timeline(query: Query()).environmentObject(hub).environmentObject(backup)
+            .environment(\.libraryLayout, layout)
         let host = UIHostingController(rootView: view)
         window.rootViewController = host
         window.makeKeyAndVisible()

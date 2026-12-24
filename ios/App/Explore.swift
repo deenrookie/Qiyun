@@ -25,6 +25,7 @@ struct Entry: View {
 }
 
 struct Explore: View {
+    @Environment(\.libraryLayout) private var layout
     @EnvironmentObject var hub: Hub
     @State private var months = [Month]()
     @State private var today: Month?
@@ -83,7 +84,8 @@ struct Explore: View {
                             Button { create = true } label: { Image(systemName: "plus").bubble() }
                                 .accessibilityLabel(L("新建相册", "New album"))
                         }
-                        VStack(spacing: 0) {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12),
+                                                 count: layout.albumColumns), spacing: 0) {
                             Entry("heart", L("我的收藏", "Favorites")) { hub.path.append(Query(mode: "star", title: L("收藏", "Favorites"))) }
                             Entry("person.2", L("家庭共享", "Family sharing")) { hub.path.append(Query(mode: "family", title: L("家庭共享", "Family sharing"))) }
                             ForEach(hub.albums) { album in
@@ -94,14 +96,14 @@ struct Explore: View {
                                         Color.mist.frame(width: 52, height: 52).overlay {
                                             if let id = album.cover { Thumbnail(id: id) } else { Image(systemName: "photo.stack") }
                                         }.clipShape(RoundedRectangle(cornerRadius: 12))
-                                        Text(album.name)
-                                        Spacer()
+                                        Text(album.name).lineLimit(2)
+                                        Spacer(minLength: 4)
                                         Text(count(album.total)).foregroundStyle(.secondary)
                                     }.padding(12)
                                 }.buttonStyle(Touch())
                             }
                         }.panel()
-                    }.padding(.horizontal, 16).padding(.bottom, 100)
+                    }.padding(.horizontal, layout.gutter).padding(.bottom, layout.bottom)
                 }.refreshable { await load() }.task(id: hub.refresh) { await load() }
             }
         }.alert(L("新建相册", "New album"), isPresented: $create) {
@@ -118,7 +120,7 @@ struct Explore: View {
     func count(_ n: Int) -> String { "\(n)" + L(" 项", " items") }
     func poster(_ id: String, _ title: String, _ subtitle: String, _ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Color.ink.frame(width: 302, height: 174)
+            Color.ink.frame(width: layout.poster, height: layout.poster * 0.58)
                 .overlay { Thumbnail(id: id) }
                 .overlay(LinearGradient(colors: [.clear, .black.opacity(0.72)], startPoint: .center, endPoint: .bottom))
                 .overlay(alignment: .bottomLeading) {

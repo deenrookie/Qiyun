@@ -159,11 +159,9 @@ enum Panel: String, Identifiable {
 
 struct Shell: View {
     @Environment(\.scenePhase) var phase
-    @Environment(\.accessibilityReduceMotion) var reduced
     @AppStorage("language") var language = Locale.preferredLanguages.first?.hasPrefix("zh") == true ? "zh" : "en"
     @StateObject var hub: Hub
     @StateObject var backup: Backup
-    @Namespace private var indicator
     init(account: Account, startTab: Int = 0) {
         let client = Cloud(account: account)
         _hub = StateObject(wrappedValue: Hub(client, startTab: startTab))
@@ -171,27 +169,7 @@ struct Shell: View {
     }
 
     var body: some View {
-        NavigationStack(path: $hub.path) {
-            VStack(spacing: 0) {
-                header
-                Group {
-                    switch hub.tab {
-                    case 1: Explore()
-                    case 2: Vault()
-                    default: Timeline(query: Query(mode: hub.local ? "local" : hub.mode, parent: hub.local ? hub.album : ""))
-                    }
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .transition(.opacity)
-            }
-            .background(Color.paper.ignoresSafeArea())
-            .overlay(alignment: .bottom) { if !hub.choosing { navigation } }
-            .navigationDestination(for: Query.self) { q in
-                Timeline(query: q).background(Color.paper.ignoresSafeArea())
-                    .navigationTitle(q.title).navigationBarTitleDisplayMode(.inline)
-            }
-            .toolbar(.hidden, for: .navigationBar)
-        }
-        .id(language)
+        LibraryWindow().id(language)
         .sheet(item: $hub.panel) { panel in
             NavigationStack {
                 Group {
@@ -226,8 +204,50 @@ struct Shell: View {
             if !backup.running { hub.reload(); Task { await hub.info() } }
         }
     }
+}
 
-    var header: some View {
+struct LibraryWindow: View {
+    @EnvironmentObject private var hub: Hub
+    @EnvironmentObject private var backup: Backup
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Namespace private var indicator
+
+    var body: some View {
+        GeometryReader { window in
+            let layout = LibraryLayout(width: window.size.width, tablet: UIDevice.current.userInterfaceIdiom == .pad)
+            HStack(spacing: 0) {
+                if layout.sidebar > 0 { LibrarySidebar() }
+                content(layout)
+            }
+            .environment(\.libraryLayout, layout)
+            .background(Color.paper.ignoresSafeArea())
+        }
+    }
+
+    private func content(_ layout: LibraryLayout) -> some View {
+        NavigationStack(path: $hub.path) {
+            VStack(spacing: 0) {
+                header(layout)
+                Group {
+                    switch hub.tab {
+                    case 1: Explore()
+                    case 2: Vault()
+                    default: Timeline(query: Query(mode: hub.local ? "local" : hub.mode, parent: hub.local ? hub.album : ""))
+                    }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.opacity)
+            }
+            .background(Color.paper.ignoresSafeArea())
+            .overlay(alignment: .bottom) { if layout.sidebar == 0 && !hub.choosing { navigation } }
+            .navigationDestination(for: Query.self) { q in
+                Timeline(query: q).background(Color.paper.ignoresSafeArea())
+                    .navigationTitle(q.title).navigationBarTitleDisplayMode(.inline)
+            }
+            .toolbar(.hidden, for: .navigationBar)
+        }
+    }
+
+    private func header(_ layout: LibraryLayout) -> some View {
         HStack {
             Menu {
                 Button(L("本地相册", "Local photos"), systemImage: "photo.on.rectangle") {
@@ -236,11 +256,15 @@ struct Shell: View {
                 Button(L("选择本机文件", "Choose files"), systemImage: "folder") { hub.picker = true }
                 Button(L("备份队列", "Backup queue"), systemImage: "icloud.and.arrow.up") { hub.panel = .queue }
             } label: {
-                Image("Mark").resizable().scaledToFit().frame(width: 39, height: 39).bubble()
-                    .overlay(alignment: .bottomTrailing) {
-                        Image(systemName: backup.running || backup.preparation != nil ? "arrow.up.circle.fill" : "plus.circle.fill")
-                            .symbolRenderingMode(.palette).foregroundStyle(.white, Color.pine)
-                    }
+                if layout.sidebar > 0 {
+                    Image(systemName: "plus").bubble()
+                } else {
+                    Image("Mark").resizable().scaledToFit().frame(width: 39, height: 39).bubble()
+                        .overlay(alignment: .bottomTrailing) {
+                            Image(systemName: backup.running || backup.preparation != nil ? "arrow.up.circle.fill" : "plus.circle.fill")
+                                .symbolRenderingMode(.palette).foregroundStyle(.white, Color.pine)
+                        }
+                }
             }.accessibilityLabel(L("上传与备份", "Upload and backup"))
             Spacer()
             if hub.choosing {
@@ -256,7 +280,7 @@ struct Shell: View {
                 HStack(spacing: 2) {
                     if hub.tab == 0 {
                         segment("cloud", L("云端", "Cloud"), !hub.local) { hub.local = false }
-                        segment("iphone", L("本地", "Local"), hub.local) { hub.local = true }
+                        segment(layout.tablet ? "ipad" : "iphone", L("本地", "Local"), hub.local) { hub.local = true }
                     } else {
                         segment("photo.on.rectangle.angled", L("相册", "Albums"), !hub.map) { hub.map = false }
                         segment("safari", L("地点", "Places"), hub.map) { hub.map = true }
@@ -273,7 +297,7 @@ struct Shell: View {
                     .accessibilityLabel(L("设置", "Settings"))
             default: FilterMenu()
             }
-        }.padding(.horizontal, 16).padding(.vertical, 7).buttonStyle(Touch())
+        }.padding(.horizontal, layout.gutter).padding(.vertical, layout.sidebar > 0 ? 10 : 7).buttonStyle(Touch())
     }
     func segment(_ icon: String, _ title: String, _ active: Bool, _ action: @escaping () -> Void) -> some View {
         Button { withAnimation(reduced ? nil : .easeOut(duration: 0.19)) { action() } } label: {

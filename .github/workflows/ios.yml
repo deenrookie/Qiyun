@@ -30,11 +30,11 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    runs-on: ${{ inputs.runner || (matrix.package == 'ipad' && 'macos-26') || 'macos-26-intel' }}
     strategy:
       fail-fast: false
       matrix:
-        package: [device, simulator]
+        package: [device, simulator, ipad]
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -56,17 +56,29 @@ jobs:
         working-directory: ios
         run: |
           xcrun --sdk iphoneos swiftc -typecheck -parse-as-library -swift-version 5 -target arm64-apple-ios17.0 -module-name Qiyun App/*.swift
-      - name: Boot iPhone simulator
-        if: matrix.package == 'simulator'
+      - name: Boot test simulator
+        if: matrix.package != 'device'
+        env:
+          TEST_DEVICE: ${{ matrix.package == 'ipad' && 'iPad' || 'iPhone' }}
         run: |
           python3 - <<'PY'
           import json, os, subprocess
           devices = json.loads(subprocess.check_output(['xcrun','simctl','list','devices','available','--json']))['devices']
-          phone = next(d for runtime, rows in reversed(list(devices.items())) if '.iOS-' in runtime for d in rows if d['name'].startswith('iPhone'))
+          model = os.environ['TEST_DEVICE']
+          options = [d for runtime, rows in reversed(list(devices.items())) if '.iOS-' in runtime for d in rows if d['name'].startswith(model)]
+          phone = next((d for d in options if 'Pro 13' in d['name']), options[0])
+          print('Testing on', phone['name'])
           with open(os.environ['GITHUB_ENV'], 'a') as f:
               print('PHONE=' + phone['udid'], file=f)
           subprocess.run(['xcrun','simctl','boot',phone['udid']],check=True)
           PY
+      - name: Test iPad layouts, window resizing and scrolling
+        if: matrix.package == 'ipad'
+        working-directory: ios
+        run: |
+          xcrun simctl bootstatus "$PHONE" -b
+          xcodebuild -quiet -project Qiyun.xcodeproj -scheme Qiyun -destination "id=$PHONE" -derivedDataPath build -parallel-testing-enabled NO -resultBundlePath build/Tests.xcresult test
+          xcrun xcresulttool get test-results summary --path build/Tests.xcresult
       - name: Build unsigned Release for iPhone and iPad
         if: matrix.package == 'device'
         working-directory: ios
@@ -108,7 +120,7 @@ jobs:
           xcrun simctl launch "$PHONE" cn.qiyun.home.ios
           ditto -c -k --keepParent "$app" build/Qiyun-simulator.zip
       - name: Export UI previews
-        if: always() && matrix.package == 'simulator'
+        if: always() && matrix.package != 'device'
         working-directory: ios
         run: |
           if [ -d build/Tests.xcresult ]; then

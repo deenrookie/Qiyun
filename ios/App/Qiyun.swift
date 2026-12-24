@@ -94,42 +94,45 @@ struct Login: View {
 
     var body: some View {
         GeometryReader { size in
+            let wide = UIDevice.current.userInterfaceIdiom == .pad && size.size.width >= 850
+            let arrangement = wide ? AnyLayout(HStackLayout(spacing: 64)) : AnyLayout(VStackLayout(spacing: 20))
             ScrollView {
-                VStack(spacing: 20) {
-                    Spacer(minLength: 14)
-                    Image("Mark").resizable().scaledToFit().frame(height: min(size.size.height * 0.26, 198))
+                arrangement {
+                    Image("Mark").resizable().scaledToFit().frame(height: wide ? 246 : min(size.size.height * 0.26, 198))
                         .shadow(color: Color.pine.opacity(0.15), radius: 30, x: -18, y: 16)
                         .background(Circle().fill(Color.sun.opacity(0.2)).blur(radius: 35).offset(x: 35, y: -20))
                         .accessibilityLabel(L("栖云", "Qiyun"))
-                    serverBar
-                    VStack(spacing: 0) {
-                        TextField(L("账号", "Username"), text: $user).textContentType(.username).frame(height: 56)
-                        Divider()
-                        HStack {
+                    VStack(spacing: 20) {
+                        serverBar
+                        VStack(spacing: 0) {
+                            TextField(L("账号", "Username"), text: $user).textContentType(.username).frame(height: 56)
+                            Divider()
+                            HStack {
+                                Group {
+                                    if visible { TextField(L("密码", "Password"), text: $pass) }
+                                    else { SecureField(L("密码", "Password"), text: $pass) }
+                                }.textContentType(.password)
+                                Button { visible.toggle() } label: {
+                                    Image(systemName: visible ? "eye.slash" : "eye").frame(width: 44, height: 44)
+                                }.accessibilityLabel(L("显示或隐藏密码", "Toggle password visibility"))
+                            }.frame(height: 56)
+                        }.padding(.horizontal, 17).panel().shadow(color: .brown.opacity(0.08), radius: 8, y: 5)
+                        Button { connect() } label: {
                             Group {
-                                if visible { TextField(L("密码", "Password"), text: $pass) }
-                                else { SecureField(L("密码", "Password"), text: $pass) }
-                            }.textContentType(.password)
-                            Button { visible.toggle() } label: {
-                                Image(systemName: visible ? "eye.slash" : "eye").frame(width: 44, height: 44)
-                            }.accessibilityLabel(L("显示或隐藏密码", "Toggle password visibility"))
-                        }.frame(height: 56)
-                    }.padding(.horizontal, 17).panel().shadow(color: .brown.opacity(0.08), radius: 8, y: 5)
-                    Button { connect() } label: {
-                        Group {
-                            if busy { ProgressView().tint(.white) }
-                            else { Text(L("登录", "Sign in")) }
-                        }.primaryAction()
-                    }.buttonStyle(Touch())
-                    Spacer(minLength: 24)
-                    HStack {
-                        Text(L("远程连接请使用 HTTPS", "Use HTTPS for remote access")).foregroundStyle(.secondary)
-                        Spacer()
-                        LanguageSwitch()
-                    }.font(.footnote)
+                                if busy { ProgressView().tint(.white) }
+                                else { Text(L("登录", "Sign in")) }
+                            }.primaryAction()
+                        }.buttonStyle(Touch())
+                        HStack {
+                            Text(L("远程连接请使用 HTTPS", "Use HTTPS for remote access")).foregroundStyle(.secondary)
+                            Spacer()
+                            LanguageSwitch()
+                        }.font(.footnote).padding(.top, wide ? 8 : 24)
+                    }.frame(maxWidth: 410)
                 }
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
-                .frame(maxWidth: 410).padding(30).frame(maxWidth: .infinity, minHeight: size.size.height)
+                .padding(.horizontal, size.size.width < 370 ? 16 : 30).padding(.vertical, 32)
+                .frame(maxWidth: .infinity, minHeight: size.size.height)
                 .disabled(busy)
             }.scrollDismissesKeyboard(.interactively)
         }.background(Color.paper.ignoresSafeArea())

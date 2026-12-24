@@ -200,7 +200,16 @@ struct Viewer: View {
                     .onTapGesture { withAnimation(reduce ? nil : .easeOut(duration: 0.16)) { chrome.toggle() } }
             } else if let player { MovieView(player: player).padding(.vertical, 74) }
             else { ProgressView().tint(.white) }
-            if chrome || !still { controls }
+            if chrome || !still {
+                controls
+                if UIDevice.current.userInterfaceIdiom == .pad && rows.count > 1 {
+                    HStack {
+                        arrow(-1)
+                        Spacer()
+                        arrow(1)
+                    }.padding(.horizontal, 14)
+                }
+            }
         }.preferredColorScheme(.dark).foregroundStyle(.white).tint(.white)
         .statusBarHidden(!chrome).persistentSystemOverlays(chrome ? .automatic : .hidden)
         .task(id: row.id) {
@@ -223,10 +232,24 @@ struct Viewer: View {
         .sheet(item: $share) { Activity(urls: $0.urls) }
         .problem($message)
     }
+    private func arrow(_ direction: Int) -> some View {
+        let available = rows.indices.contains(index + direction)
+        return Button { step(direction) } label: {
+            Image(systemName: direction < 0 ? "chevron.left" : "chevron.right")
+                .font(.headline).frame(width: 46, height: 46)
+                .background(.ultraThinMaterial, in: Circle())
+        }
+        .buttonStyle(Touch()).hoverEffect(.highlight)
+        .accessibilityLabel(direction < 0 ? L("上一项", "Previous") : L("下一项", "Next"))
+        .keyboardShortcut(direction < 0 ? .leftArrow : .rightArrow, modifiers: [])
+        .disabled(!available || busy).opacity(available ? 1 : 0)
+    }
+
     var controls: some View {
         VStack {
             HStack {
                 Button { dismiss() } label: { Image(systemName: "xmark").bubble() }
+                    .keyboardShortcut(.cancelAction).accessibilityLabel(L("关闭", "Close"))
                 Spacer()
                 VStack(spacing: 4) {
                     Text(row.date, format: .dateTime.year().month().day()).font(.headline)

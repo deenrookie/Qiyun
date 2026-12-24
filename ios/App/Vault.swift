@@ -6,43 +6,59 @@ struct Vault: View {
     @EnvironmentObject var hub: Hub
     @EnvironmentObject var backup: Backup
 
+    @Environment(\.libraryLayout) private var layout
+
     var body: some View {
+        let columns = layout.splitVault ? AnyLayout(HStackLayout(alignment: .top, spacing: 18))
+                                        : AnyLayout(VStackLayout(spacing: 14))
         ScrollView {
-            VStack(spacing: 14) {
-                capacity
-                VStack(spacing: 0) {
-                    Entry("icloud.and.arrow.down", L("云端文件", "Cloud files"), L("浏览文件夹，下载原件到手机", "Browse folders and download originals")) {
-                        hub.path.append(Query(mode: "all", title: L("云端文件", "Cloud files")))
-                    }
-                    Entry("folder", L("本机文件", "On this device"), L("从「文件」选择并备份到云端", "Choose files to back up")) { hub.picker = true }
-                    Entry("trash", L("回收站", "Trash"), L("轻点已删除的项目即可恢复", "Tap a deleted item to restore it")) {
-                        hub.path.append(Query(mode: "trash", title: L("回收站", "Trash")))
-                    }
-                }.panel()
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack {
-                        Label(L("相册备份", "Photo backup"), systemImage: "icloud.and.arrow.up").font(.headline)
-                        Spacer()
-                        Button(L("队列", "Queue")) { hub.panel = .queue }
-                    }
-                    if let meter = backup.preparation {
-                        PreparingPhotos(meter: meter, cancel: backup.cancelPreparation)
-                    } else if backup.pending.isEmpty {
-                        Text(L("选择手机上的照片和视频", "Select photos and videos on your device")).font(.subheadline).foregroundStyle(.secondary)
-                    } else {
-                        Text(backup.running ? (backup.transferring ?? backup.transferLabel) : (backup.pending.first?.name ?? "")).lineLimit(1)
-                        ProgressView(value: backup.running ? backup.overallProgress : 0)
-                        Text(backup.failure ?? "\(backup.pending.count)" + L(" 项待处理", " pending")).font(.caption)
-                    }
-                    Button {
-                        hub.local = true; hub.tab = 0; hub.missing = true
-                    } label: { Text(L("选择未备份的照片", "Select unbacked photos")).primaryAction() }
-                }.padding(18).panel()
-                Entry("clock", L("最近上传", "Recent uploads")) {
-                    hub.path.append(Query(mode: "recent", title: L("最近上传", "Recent uploads")))
-                }.panel()
-            }.padding(.horizontal, 16).padding(.top, 5).padding(.bottom, 104)
+            columns {
+                VStack(spacing: 14) {
+                    capacity
+                    files
+                }.frame(maxWidth: .infinity)
+                VStack(spacing: 14) {
+                    photoBackup
+                    Entry("clock", L("最近上传", "Recent uploads")) {
+                        hub.path.append(Query(mode: "recent", title: L("最近上传", "Recent uploads")))
+                    }.panel()
+                }.frame(maxWidth: .infinity)
+            }.frame(maxWidth: 1080).padding(.horizontal, layout.gutter).padding(.top, 5).padding(.bottom, layout.bottom)
         }.refreshable { await hub.info() }.task { await hub.info() }
+    }
+
+    private var files: some View {
+        VStack(spacing: 0) {
+            Entry("icloud.and.arrow.down", L("云端文件", "Cloud files"), L("浏览文件夹，下载原件到本机", "Browse folders and download originals")) {
+                hub.path.append(Query(mode: "all", title: L("云端文件", "Cloud files")))
+            }
+            Entry("folder", L("本机文件", "On this device"), L("从「文件」选择并备份到云端", "Choose files to back up")) { hub.picker = true }
+            Entry("trash", L("回收站", "Trash"), L("轻点已删除的项目即可恢复", "Tap a deleted item to restore it")) {
+                hub.path.append(Query(mode: "trash", title: L("回收站", "Trash")))
+            }
+        }.panel()
+    }
+
+    private var photoBackup: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label(L("相册备份", "Photo backup"), systemImage: "icloud.and.arrow.up").font(.headline)
+                Spacer()
+                Button(L("队列", "Queue")) { hub.panel = .queue }
+            }
+            if let meter = backup.preparation {
+                PreparingPhotos(meter: meter, cancel: backup.cancelPreparation)
+            } else if backup.pending.isEmpty {
+                Text(L("选择本机的照片和视频", "Select photos and videos on your device")).font(.subheadline).foregroundStyle(.secondary)
+            } else {
+                Text(backup.running ? (backup.transferring ?? backup.transferLabel) : (backup.pending.first?.name ?? "")).lineLimit(1)
+                ProgressView(value: backup.running ? backup.overallProgress : 0)
+                Text(backup.failure ?? "\(backup.pending.count)" + L(" 项待处理", " pending")).font(.caption)
+            }
+            Button {
+                hub.local = true; hub.tab = 0; hub.missing = true
+            } label: { Text(L("选择未备份的照片", "Select unbacked photos")).primaryAction() }
+        }.padding(18).panel()
     }
 
     var capacity: some View {

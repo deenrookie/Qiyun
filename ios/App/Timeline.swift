@@ -2,6 +2,7 @@ import SwiftUI
 import Photos
 
 struct FilterMenu: View {
+    @Environment(\.libraryLayout) private var layout
     @EnvironmentObject var hub: Hub
     @EnvironmentObject var backup: Backup
     @AppStorage("columns") var columns = 2
@@ -9,7 +10,7 @@ struct FilterMenu: View {
         Menu {
             Button(L("选择", "Select"), systemImage: "checkmark.circle") { hub.choosing = true }
             Picker(L("布局", "Layout"), selection: $columns) {
-                ForEach([2,3,5], id: \.self) { Text("\($0)" + L(" 列", " columns")).tag($0) }
+                ForEach([2,3,5], id: \.self) { Text("\(layout.columns($0))" + L(" 列", " columns")).tag($0) }
             }
             if hub.local {
                 Button(L("切换相册", "Choose album"), systemImage: "rectangle.stack") { hub.panel = .albums }
@@ -45,9 +46,11 @@ struct ShareSet: Identifiable {
 }
 
 struct Timeline: View {
+    @Environment(\.libraryLayout) private var layout
     @EnvironmentObject var hub: Hub
     @EnvironmentObject var backup: Backup
-    @AppStorage("columns") var columns = 2
+    @AppStorage("columns") private var density = 2
+    private var columns: Int { layout.columns(density) }
     let query: Query
     @State private var preview: PreviewSet?
     @State private var confirm = false
@@ -81,26 +84,27 @@ struct Timeline: View {
                             .padding(.top, 80)
                     }
                 } else if files {
-                    LazyVStack(spacing: 6) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12),
+                                             count: layout.fileColumns), spacing: 8) {
                         ForEach(rows) { row in
                             fileRow(row, rows).onAppear { hub.requestNext(query, near: row.id) }
                         }
-                    }.padding(.horizontal, 14)
+                    }.padding(.horizontal, layout.gutter)
                 } else {
                     grid(rows)
                 }
                 if !local && !rows.isEmpty && hub.pages.hasMore && hub.loadError == nil && !hub.fetching {
                     pageFooter
                 }
-            }.padding(.bottom, statusVisible ? 215 : 105)
+            }.padding(.bottom, hub.choosing ? 108 : layout.bottom + (statusVisible ? 110 : 0))
         }.refreshable { await load() }
         .task(id: "\(query)-\(hub.refresh)") { await load() }
         .overlay(alignment: .bottom) {
-            if hub.choosing { actions(rows.filter { hub.selected.contains($0.id) }) }
-            else if !operation.isEmpty { Text(operation).padding().background(.regularMaterial, in: Capsule()).padding(.bottom, 88) }
+            if hub.choosing { actions(rows.filter { hub.selected.contains($0.id) }).frame(maxWidth: 520) }
+            else if !operation.isEmpty { Text(operation).padding().background(.regularMaterial, in: Capsule()).padding(.bottom, layout.bottom - 16) }
             else if statusVisible {
                 PhotoBackupStatus(backup: backup) { hub.panel = .queue }
-                    .padding(.bottom, 82)
+                    .padding(.bottom, layout.bottom - 16)
                     .transition(.opacity)
             }
         }
@@ -175,7 +179,7 @@ struct Timeline: View {
                     } else { openSettings() }
                 }
             } label: { Text(L("允许访问照片", "Allow photo access")).primaryAction() }
-        }.padding(26).panel().padding(20).padding(.top, 55)
+        }.padding(26).panel().frame(maxWidth: 460).padding(20).padding(.top, 55)
     }
     func openSettings() {
         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
@@ -223,7 +227,8 @@ struct Timeline: View {
     func grid(_ rows: [Item]) -> some View {
         let groups = local ? hub.photoDays(backup) : hub.pages.days
         let dates = local ? groups.keys.sorted(by: >) : hub.pages.dates
-        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: columns), spacing: 4) {
+        let gap: CGFloat = layout.sidebar > 0 ? 6 : 4
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: gap), count: columns), spacing: gap) {
             ForEach(dates, id: \.self) { day in
                 let group = groups[day] ?? []
                 Section {
@@ -249,15 +254,15 @@ struct Timeline: View {
                     }.padding(.leading, 12).padding(.trailing, 4)
                 }
             }
-        }.padding(.horizontal, 5)
+        }.padding(.horizontal, layout.sidebar > 0 ? 18 : 5)
     }
 
     func tile(_ row: Item) -> some View {
         let selected = hub.selected.contains(row.id)
-        return Color.mist.aspectRatio(columns == 2 ? 1.28 : 1, contentMode: .fit)
+        return Color.mist.aspectRatio(columns == 2 && !layout.tablet ? 1.28 : 1, contentMode: .fit)
             .overlay { Thumbnail(id: row.id, local: row.local, video: row.kind == "video", hash: row.mine ? row.hash : nil) }
             .overlay { if selected { Color.pine.opacity(0.28) } }
-            .clipShape(RoundedRectangle(cornerRadius: columns == 5 ? 5 : 10))
+            .clipShape(RoundedRectangle(cornerRadius: columns >= 5 ? 6 : 10))
             .overlay(alignment: .topTrailing) {
                 if hub.choosing { Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                         .symbolRenderingMode(.palette).foregroundStyle(.white, Color.pine).shadow(radius: 2).padding(6) }
